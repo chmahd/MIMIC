@@ -39,3 +39,22 @@ The face detection preview opens the default Windows webcam, detects visible
 faces using OpenCV's Haar Cascade classifier, draws a rectangle around each
 face, and displays `Face Detected` above each detection. Press `Q` or `ESC`
 while the preview window is active to close it safely.
+
+## Initialize Database
+
+```powershell
+python database\init_db.py
+```
+
+This creates `mimic.db` in the repository root with the initial `faces` and
+`gestures` tables.
+
+## Run Database Test
+
+```powershell
+python tests\database_test.py
+```
+
+The database test initializes the schema, inserts and reads one temporary face,
+inserts and reads one linked temporary gesture, prints `PASS` or `FAIL`, and
+cleans up its sample rows before exiting.
