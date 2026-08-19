@@ -84,13 +84,35 @@ def get_face_by_name(name: str):
             """
             SELECT id, name, encoding, image_path, created_at
             FROM faces
-            WHERE name = ?
+            WHERE name = ? COLLATE NOCASE
             ORDER BY id DESC
             LIMIT 1
             """,
             (name,),
         )
         return cursor.fetchone()
+
+
+def replace_face(name: str, encoding, image_path: str | None = None) -> int:
+    """Replace the most recent existing row for a name."""
+    with get_connection() as connection:
+        existing = connection.execute(
+            "SELECT id FROM faces WHERE name = ? COLLATE NOCASE ORDER BY id DESC LIMIT 1",
+            (name,),
+        ).fetchone()
+        if existing is None:
+            raise LookupError(f"No registered face exists for {name!r}.")
+
+        face_id = int(existing["id"])
+        connection.execute(
+            """
+            UPDATE faces
+            SET name = ?, encoding = ?, image_path = ?, created_at = ?
+            WHERE id = ?
+            """,
+            (name, encoding, image_path, _created_at(), face_id),
+        )
+        return face_id
 
 
 def add_gesture(face_id: int | None, gesture_name: str, gesture_data=None) -> int:
