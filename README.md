@@ -57,6 +57,17 @@ landmarks to align the face before `face_recognition_sface_2021dec.onnx`
 produces a 128-value `float32` SFace embedding. The embedding is serialized as
 a NumPy binary value and stored in the existing SQLite `faces.encoding` BLOB.
 
+## Recognize Faces
+
+```powershell
+python face\recognize_face.py
+```
+
+The live preview uses YuNet landmarks to align every visible face and SFace
+cosine similarity to compare it with registered embeddings. It labels matched
+people by name and all unmatched faces as `Unknown`. Press `Q` or `ESC` to
+close safely.
+
 Both ONNX files under `data/models/` were downloaded unchanged from these
 official OpenCV Zoo locations:
 
