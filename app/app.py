@@ -15,6 +15,7 @@ if str(REPOSITORY_ROOT) not in sys.path:
 
 from database.database_manager import (  # noqa: E402
     add_gesture,
+    get_gestures_for_face,
     gesture_exists_for_face,
     initialize_database,
 )
@@ -43,11 +44,14 @@ from tracking.pose_tracking import (  # noqa: E402
 WINDOW_NAME = "MIMIC Face + Wave"
 
 
-def draw_integration_status(frame, recognition: str, gesture: str, save: str) -> None:
-    """Draw the three high-level integration states."""
+def draw_integration_status(
+    frame, recognition: str, saved_gesture: str, gesture: str, save: str
+) -> None:
+    """Draw the high-level recognition, retrieval, detection, and save states."""
     for index, (text, color) in enumerate(
         (
             (recognition, (0, 255, 0) if recognition.startswith("Recognized") else (0, 0, 255)),
+            (saved_gesture, (255, 255, 255)),
             (gesture, (0, 255, 255) if "DETECTED" in gesture else (255, 255, 255)),
             (save, (0, 255, 0) if save.startswith("Saved") else (0, 165, 255)),
         )
@@ -104,12 +108,22 @@ def main() -> int:
                 sole_match = matches[0] if len(matches) == 1 and matches[0][0] is not None else None
                 if sole_match:
                     recognition_status = f"Recognized: {sole_match[1]}"
+                    saved_gestures = get_gestures_for_face(sole_match[0])
+                    saved_gesture_status = (
+                        "Saved Gesture: "
+                        + ", ".join(row["gesture_name"] for row in saved_gestures)
+                        if saved_gestures
+                        else "Saved Gesture: None"
+                    )
                 elif len(faces) > 1:
-                    recognition_status = "Multiple faces - gesture not saved"
+                    recognition_status = "Multiple faces - ownership ambiguous"
+                    saved_gesture_status = "Saved Gesture: Not retrieved"
                 elif faces.size:
                     recognition_status = "Unknown face"
+                    saved_gesture_status = "Saved Gesture: Not retrieved"
                 else:
                     recognition_status = "No face detected"
+                    saved_gesture_status = "Saved Gesture: Not retrieved"
 
                 rgb = cv2.cvtColor(analysis_frame, cv2.COLOR_BGR2RGB)
                 image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
@@ -157,6 +171,7 @@ def main() -> int:
                 draw_integration_status(
                     frame,
                     recognition_status,
+                    saved_gesture_status,
                     gesture_status,
                     save_status if now < save_status_until else "No gesture saved",
                 )
