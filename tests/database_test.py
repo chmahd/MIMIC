@@ -3,6 +3,8 @@
 import sys
 from pathlib import Path
 
+import numpy as np
+
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 if str(REPOSITORY_ROOT) not in sys.path:
@@ -15,6 +17,11 @@ from database.database_manager import (  # noqa: E402
     get_face_by_name,
     get_gestures_for_face,
     initialize_database,
+)
+from face.face_encoding import (  # noqa: E402
+    EMBEDDING_SIZE,
+    deserialize_encoding,
+    serialize_encoding,
 )
 
 
@@ -47,9 +54,13 @@ def run_database_test() -> bool:
     cleanup_test_data()
 
     try:
+        original_encoding = np.linspace(
+            -1.0, 1.0, EMBEDDING_SIZE, dtype=np.float32
+        )
+        serialized_encoding = serialize_encoding(original_encoding)
         face_id = add_face(
             TEST_FACE_NAME,
-            encoding=b"temporary-sample-encoding",
+            encoding=serialized_encoding,
             image_path="data/faces/temporary-test-face.jpg",
         )
         face = get_face_by_name(TEST_FACE_NAME)
@@ -60,6 +71,11 @@ def run_database_test() -> bool:
 
         if face["id"] != face_id or face["name"] != TEST_FACE_NAME:
             print("FAIL: Inserted face data did not match.")
+            return False
+
+        reconstructed_encoding = deserialize_encoding(face["encoding"])
+        if not np.array_equal(reconstructed_encoding, original_encoding):
+            print("FAIL: Stored face encoding was not reconstructed correctly.")
             return False
 
         gesture_id = add_gesture(
@@ -82,7 +98,10 @@ def run_database_test() -> bool:
             print("FAIL: Inserted gesture data did not match.")
             return False
 
-        print("PASS: Database initialized, face inserted/read, gesture inserted/read.")
+        print(
+            "PASS: Encoding serialized/stored/reconstructed; "
+            "database face and gesture operations succeeded."
+        )
         return True
     finally:
         cleanup_test_data()

@@ -40,6 +40,31 @@ faces using OpenCV's Haar Cascade classifier, draws a rectangle around each
 face, and displays `Face Detected` above each detection. Press `Q` or `ESC`
 while the preview window is active to close it safely.
 
+## Register a Face
+
+```powershell
+python face\register_face.py
+```
+
+Enter the person's name before the camera opens. The preview requires exactly
+one visible face. Press `S` to create and store the face encoding, or press `Q`
+or `ESC` to cancel. Registering an existing name requires explicit confirmation
+before its stored encoding is replaced.
+
+Registration uses OpenCV Zoo's `face_detection_yunet_2023mar.onnx` to detect a
+face and its five landmarks. OpenCV's `FaceRecognizerSF.alignCrop()` uses those
+landmarks to align the face before `face_recognition_sface_2021dec.onnx`
+produces a 128-value `float32` SFace embedding. The embedding is serialized as
+a NumPy binary value and stored in the existing SQLite `faces.encoding` BLOB.
+
+Both ONNX files under `data/models/` were downloaded unchanged from these
+official OpenCV Zoo locations:
+
+- [face_detection_yunet_2023mar.onnx](https://github.com/opencv/opencv_zoo/blob/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx)
+  (`SHA-256: 8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4`)
+- [face_recognition_sface_2021dec.onnx](https://github.com/opencv/opencv_zoo/blob/main/models/face_recognition_sface/face_recognition_sface_2021dec.onnx)
+  (`SHA-256: 0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79`)
+
 ## Run Body Tracking
 
 ```powershell
