@@ -87,6 +87,16 @@ model to track one person, draw the major body joints, and display tracking
 status and FPS. Press `Q` or `ESC` while the preview window is active to close
 it safely.
 
+## Run Gesture Detection
+
+```powershell
+python gestures\gesture_detection.py
+```
+
+Raise either wrist above its shoulder and move it left and right repeatedly to
+detect a wave. The preview shows arm state, detection feedback, and FPS. Press
+`Q` or `ESC` while the preview window is active to close safely.
+
 ## Initialize Database
 
 ```powershell
