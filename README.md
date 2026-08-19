@@ -40,6 +40,17 @@ faces using OpenCV's Haar Cascade classifier, draws a rectangle around each
 face, and displays `Face Detected` above each detection. Press `Q` or `ESC`
 while the preview window is active to close it safely.
 
+## Run Body Tracking
+
+```powershell
+python tracking\pose_tracking.py
+```
+
+The body tracking preview uses the existing MediaPipe Pose Landmarker Full
+model to track one person, draw the major body joints, and display tracking
+status and FPS. Press `Q` or `ESC` while the preview window is active to close
+it safely.
+
 ## Initialize Database
 
 ```powershell
