@@ -22,7 +22,9 @@ if str(REPOSITORY_ROOT) not in sys.path:
 from face.face_encoding import EMBEDDING_SIZE, serialize_encoding  # noqa: E402
 from face.recognize_face import (  # noqa: E402
     COSINE_SIMILARITY_THRESHOLD,
+    find_best_face_match,
     find_best_match,
+    load_registered_face_records,
     load_registered_faces,
 )
 
@@ -63,6 +65,18 @@ class FaceRecognitionTests(unittest.TestCase):
         )
         self.assertEqual(name, "Unknown")
         self.assertLess(score, COSINE_SIMILARITY_THRESHOLD)
+
+    def test_database_id_is_retained_for_match(self):
+        rows = [
+            {"id": 42, "name": "Alice", "encoding": serialize_encoding(self.alice)}
+        ]
+        records = load_registered_face_records(rows)
+        face_id, name, score = find_best_face_match(
+            self.alice, records, self.recognizer
+        )
+        self.assertEqual(face_id, 42)
+        self.assertEqual(name, "Alice")
+        self.assertGreaterEqual(score, COSINE_SIMILARITY_THRESHOLD)
 
     def test_ignores_incompatible_stored_embedding_shape(self):
         rows = [

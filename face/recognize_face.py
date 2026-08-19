@@ -47,6 +47,57 @@ def load_registered_faces(rows=None) -> list[tuple[str, np.ndarray]]:
     return registered_faces
 
 
+def load_registered_face_records(rows=None) -> list[tuple[int, str, np.ndarray]]:
+    """Load valid encodings while retaining their database face ids."""
+    records = []
+    for row in get_all_faces() if rows is None else rows:
+        try:
+            encoding = deserialize_encoding(row["encoding"])
+            if encoding.shape != (EMBEDDING_SIZE,):
+                raise ValueError(
+                    f"expected shape ({EMBEDDING_SIZE},), got {encoding.shape}"
+                )
+        except (TypeError, ValueError, OSError) as error:
+            name = row["name"] if row["name"] else f"id {row['id']}"
+            print(f"Warning: Ignoring incompatible face encoding for {name!r}: {error}")
+            continue
+        records.append((int(row["id"]), str(row["name"]), encoding))
+    return records
+
+
+def find_best_face_match(
+    query_encoding: np.ndarray,
+    registered_faces: list[tuple[int, str, np.ndarray]],
+    recognizer,
+    threshold: float = COSINE_SIMILARITY_THRESHOLD,
+) -> tuple[int | None, str, float]:
+    """Return the matched database id, name, and similarity."""
+    query = np.asarray(query_encoding, dtype=np.float32).reshape(-1)
+    if query.shape != (EMBEDDING_SIZE,):
+        raise ValueError(f"Query encoding must have shape ({EMBEDDING_SIZE},).")
+
+    best_name = "Unknown"
+    best_face_id = None
+    best_score = -1.0
+    for face_id, name, saved_encoding in registered_faces:
+        saved = np.asarray(saved_encoding, dtype=np.float32).reshape(-1)
+        if saved.shape != (EMBEDDING_SIZE,):
+            continue
+        candidate_score = float(
+            recognizer.match(
+                query,
+                saved,
+                cv2.FaceRecognizerSF_FR_COSINE,
+            )
+        )
+        if candidate_score > best_score:
+            best_face_id, best_name, best_score = face_id, name, candidate_score
+
+    if best_score < threshold:
+        return None, "Unknown", best_score
+    return best_face_id, best_name, best_score
+
+
 def find_best_match(
     query_encoding: np.ndarray,
     registered_faces: list[tuple[str, np.ndarray]],

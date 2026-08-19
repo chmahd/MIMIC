@@ -16,6 +16,7 @@ from database.database_manager import (  # noqa: E402
     get_connection,
     get_face_by_name,
     get_gestures_for_face,
+    gesture_exists_for_face,
     initialize_database,
 )
 from face.face_encoding import (  # noqa: E402
@@ -26,9 +27,6 @@ from face.face_encoding import (  # noqa: E402
 
 
 TEST_FACE_NAME = "__mimic_database_test_face__"
-TEST_GESTURE_NAME = "__mimic_database_test_gesture__"
-
-
 def cleanup_test_data() -> None:
     with get_connection() as connection:
         connection.execute(
@@ -80,9 +78,10 @@ def run_database_test() -> bool:
 
         gesture_id = add_gesture(
             face_id,
-            TEST_GESTURE_NAME,
+            "wave",
             gesture_data=b"temporary-sample-gesture",
         )
+        duplicate_id = add_gesture(face_id, "WAVE")
         gestures = get_gestures_for_face(face_id)
 
         if not gestures:
@@ -93,10 +92,25 @@ def run_database_test() -> bool:
         if (
             gesture["id"] != gesture_id
             or gesture["face_id"] != face_id
-            or gesture["gesture_name"] != TEST_GESTURE_NAME
+            or gesture["gesture_name"] != "wave"
         ):
             print("FAIL: Inserted gesture data did not match.")
             return False
+        if duplicate_id != gesture_id or len(gestures) != 1:
+            print("FAIL: Duplicate wave save created another row.")
+            return False
+        if not gesture_exists_for_face(face_id, "wave"):
+            print("FAIL: Existing wave was not detected by the helper.")
+            return False
+
+        for invalid_face_id in (None, face_id + 1_000_000):
+            try:
+                add_gesture(invalid_face_id, "wave")
+            except (ValueError, LookupError):
+                pass
+            else:
+                print("FAIL: Gesture save accepted an invalid face id.")
+                return False
 
         print(
             "PASS: Encoding serialized/stored/reconstructed; "
