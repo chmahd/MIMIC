@@ -97,7 +97,7 @@ Raise either wrist above its shoulder and move it left and right repeatedly to
 detect a wave. The preview shows arm state, detection feedback, and FPS. Press
 `Q` or `ESC` while the preview window is active to close safely.
 
-## Run Integrated Face + Wave Saving
+## Run Integrated Face + Gesture Retrieval and Wave Saving
 
 ```powershell
 python app\app.py
@@ -105,10 +105,13 @@ python app\app.py
 
 The integrated preview opens the webcam once, recognizes faces with YuNet and
 SFace, and runs the existing MediaPipe wave detector on each corresponding
-frame. A wave is saved to SQLite only when exactly one face is visible and it
-matches a registered face. The saved `wave` row is linked to that face's
-database id; later waves for the same person reuse the existing row. Press `Q`
-or `ESC` to close safely.
+frame. When exactly one registered person is recognized, the preview retrieves
+and displays gesture labels linked to that person's database face id. A wave is
+saved to SQLite only when exactly one face is visible and it matches a
+registered face. The saved `wave` row is linked to that face's database id;
+later waves for the same person reuse the existing row, and the retrieved label
+updates during the same session. Unknown or multiple faces do not retrieve a
+person's gestures. Press `Q` or `ESC` to close safely.
 
 ## Initialize Database
 
@@ -125,6 +128,6 @@ This creates `mimic.db` in the repository root with the initial `faces` and
 python tests\database_test.py
 ```
 
-The database test initializes the schema, inserts and reads one temporary face,
-inserts and reads one linked temporary gesture, prints `PASS` or `FAIL`, and
+The database test initializes the schema, verifies face-specific read-only
+gesture retrieval (including empty results), prints `PASS` or `FAIL`, and
 cleans up its sample rows before exiting.
