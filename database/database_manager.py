@@ -115,15 +115,61 @@ def replace_face(name: str, encoding, image_path: str | None = None) -> int:
         return face_id
 
 
-def add_gesture(face_id: int | None, gesture_name: str, gesture_data=None) -> int:
-    """Insert a gesture row and return its database id."""
+def gesture_exists_for_face(face_id: int, gesture_name: str) -> bool:
+    """Return whether a face already has the named gesture."""
+    if face_id is None:
+        return False
     with get_connection() as connection:
+        return connection.execute(
+            """
+            SELECT 1
+            FROM gestures
+            WHERE face_id = ? AND gesture_name = ? COLLATE NOCASE
+            LIMIT 1
+            """,
+            (face_id, gesture_name.strip()),
+        ).fetchone() is not None
+
+
+def add_gesture(face_id: int, gesture_name: str, gesture_data=None) -> int:
+    """Insert a gesture once and return its new or existing database id.
+
+    A gesture is a learned capability in the current schema, rather than an
+    event log, so repeated saves for the same face and gesture are idempotent.
+    """
+    if face_id is None:
+        raise ValueError("face_id is required when saving a gesture.")
+    cleaned_name = gesture_name.strip()
+    if not cleaned_name:
+        raise ValueError("gesture_name cannot be empty.")
+
+    with get_connection() as connection:
+        face = connection.execute(
+            "SELECT 1 FROM faces WHERE id = ?",
+            (face_id,),
+        ).fetchone()
+        if face is None:
+            raise LookupError(f"No registered face exists with id {face_id}.")
+
+        existing = connection.execute(
+            """
+            SELECT id
+            FROM gestures
+            WHERE face_id = ? AND gesture_name = ? COLLATE NOCASE
+            ORDER BY id
+            LIMIT 1
+            """,
+            (face_id, cleaned_name),
+        ).fetchone()
+        if existing is not None:
+            return int(existing["id"])
+
         cursor = connection.execute(
             """
             INSERT INTO gestures (face_id, gesture_name, gesture_data, created_at)
             VALUES (?, ?, ?, ?)
             """,
-            (face_id, gesture_name, gesture_data, _created_at()),
+            (face_id, cleaned_name, gesture_data, _created_at()),
         )
         return int(cursor.lastrowid)
 

@@ -97,6 +97,19 @@ Raise either wrist above its shoulder and move it left and right repeatedly to
 detect a wave. The preview shows arm state, detection feedback, and FPS. Press
 `Q` or `ESC` while the preview window is active to close safely.
 
+## Run Integrated Face + Wave Saving
+
+```powershell
+python app\app.py
+```
+
+The integrated preview opens the webcam once, recognizes faces with YuNet and
+SFace, and runs the existing MediaPipe wave detector on each corresponding
+frame. A wave is saved to SQLite only when exactly one face is visible and it
+matches a registered face. The saved `wave` row is linked to that face's
+database id; later waves for the same person reuse the existing row. Press `Q`
+or `ESC` to close safely.
+
 ## Initialize Database
 
 ```powershell
