@@ -86,6 +86,8 @@ def run_database_test() -> bool:
         )
         other_face_id = add_face(OTHER_TEST_FACE_NAME)
         duplicate_id = add_gesture(face_id, "WAVE")
+        replacement_data = b"replacement-wave-landmarks"
+        updated_id = add_gesture(face_id, "wave", gesture_data=replacement_data)
 
         with get_connection() as connection:
             rows_before_retrieval = connection.execute(
@@ -116,6 +118,9 @@ def run_database_test() -> bool:
         if duplicate_id != gesture_id or len(gestures) != 1:
             print("FAIL: Duplicate wave save created another row.")
             return False
+        if updated_id != gesture_id or gesture["gesture_data"] != replacement_data:
+            print("FAIL: Existing wave row data was not updated in place.")
+            return False
         if other_gestures:
             print("FAIL: A different face received another face's gesture.")
             return False
@@ -142,7 +147,7 @@ def run_database_test() -> bool:
 
         print(
             "PASS: Encoding serialized/stored/reconstructed; "
-            "gesture retrieval was face-specific and read-only."
+            "gesture retrieval was face-specific and existing wave data updated in place."
         )
         return True
     finally:

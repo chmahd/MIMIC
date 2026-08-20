@@ -108,10 +108,24 @@ SFace, and runs the existing MediaPipe wave detector on each corresponding
 frame. When exactly one registered person is recognized, the preview retrieves
 and displays gesture labels linked to that person's database face id. A wave is
 saved to SQLite only when exactly one face is visible and it matches a
-registered face. The saved `wave` row is linked to that face's database id;
-later waves for the same person reuse the existing row, and the retrieved label
-updates during the same session. Unknown or multiple faces do not retrieve a
-person's gestures. Press `Q` or `ESC` to close safely.
+registered face.
+
+The recorder reuses the smoothed MediaPipe pose output and samples only the
+triggering arm's shoulder, elbow, and wrist at up to 20 Hz. Detection starts a
+short recording made from up to one second of pre-roll plus half a second of
+post-roll, capped at 30 samples. Each sample contains relative time, arm side,
+and normalized x/y coordinates; no camera frame or face image is stored. The
+NumPy `float32` array is serialized with pickling disabled into
+`gestures.gesture_data`. A later wave updates the existing person's `wave` row
+instead of inserting a duplicate.
+
+When exactly one registered person is visible and their saved wave has valid
+landmark data, a side panel animates the stored shoulder-elbow-wrist stick arm
+using the recorded timing. It shows the gesture, person's name, and frame
+progress, and does not restart every camera frame. Missing, empty, or malformed
+data displays `Replay unavailable` while the saved gesture label remains
+visible. Unknown or multiple faces never retrieve or replay another person's
+gesture. Press `Q` or `ESC` to close safely.
 
 ## Initialize Database
 
@@ -131,3 +145,17 @@ python tests\database_test.py
 The database test initializes the schema, verifies face-specific read-only
 gesture retrieval (including empty results), prints `PASS` or `FAIL`, and
 cleans up its sample rows before exiting.
+
+## Run Non-Camera Tests
+
+```powershell
+python tests\database_test.py
+python tests\face_recognition_test.py
+python tests\gesture_detection_test.py
+python tests\gesture_replay_test.py
+```
+
+The replay tests cover safe landmark serialization, the stored array shape,
+bounded pre/post-roll recording, malformed data, coordinate scaling, and
+GUI-independent replay frame generation. The database test verifies that a
+second wave save updates the existing row and does not create a duplicate.

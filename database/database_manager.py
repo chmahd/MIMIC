@@ -135,7 +135,7 @@ def add_gesture(face_id: int, gesture_name: str, gesture_data=None) -> int:
     """Insert a gesture once and return its new or existing database id.
 
     A gesture is a learned capability in the current schema, rather than an
-    event log, so repeated saves for the same face and gesture are idempotent.
+    event log. Repeated saves update the existing row's data when supplied.
     """
     if face_id is None:
         raise ValueError("face_id is required when saving a gesture.")
@@ -162,6 +162,15 @@ def add_gesture(face_id: int, gesture_name: str, gesture_data=None) -> int:
             (face_id, cleaned_name),
         ).fetchone()
         if existing is not None:
+            if gesture_data is not None:
+                connection.execute(
+                    """
+                    UPDATE gestures
+                    SET gesture_data = ?, created_at = ?
+                    WHERE id = ?
+                    """,
+                    (gesture_data, _created_at(), int(existing["id"])),
+                )
             return int(existing["id"])
 
         cursor = connection.execute(
