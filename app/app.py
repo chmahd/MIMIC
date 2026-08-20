@@ -88,7 +88,7 @@ def main() -> int:
             started_at = time.monotonic()
             last_pose_timestamp = -1
             detected_until = 0.0
-            save_status = "No gesture saved"
+            save_status = "Recording: None"
             save_status_until = 0.0
             print("Integrated face + wave detection started. Press Q or ESC to close.")
 
@@ -117,13 +117,18 @@ def main() -> int:
                 sole_match = matches[0] if len(matches) == 1 and matches[0][0] is not None else None
                 if sole_match:
                     recognition_status = f"Recognized: {sole_match[1]}"
-                    saved_gestures = get_gestures_for_face(sole_match[0])
-                    saved_gesture_status = (
-                        "Saved Gesture: "
-                        + ", ".join(row["gesture_name"] for row in saved_gestures)
-                        if saved_gestures
-                        else "Saved Gesture: None"
-                    )
+                    try:
+                        saved_gestures = get_gestures_for_face(sole_match[0])
+                        saved_gesture_status = (
+                            "Saved Gesture: "
+                            + ", ".join(row["gesture_name"] for row in saved_gestures)
+                            if saved_gestures
+                            else "Saved Gesture: None"
+                        )
+                    except sqlite3.Error:
+                        saved_gestures = []
+                        saved_gesture_status = "Saved Gesture: Database unavailable"
+                        replay.clear()
                     if replay_identity != sole_match[0]:
                         replay.clear()
                         replay_identity = sole_match[0]
@@ -143,11 +148,9 @@ def main() -> int:
                     replay.clear()
                     replay_identity = None
 
-                if recorder.is_recording and (
-                    sole_match is None or sole_match[0] != recorder.face_id
-                ):
-                    recorder.cancel()
-                    save_status = "Recording cancelled - recognized person changed"
+                owner_id = sole_match[0] if sole_match else None
+                if recorder.set_owner(owner_id):
+                    save_status = "Recording cancelled - face ownership changed"
                     save_status_until = now + DETECTION_MESSAGE_SECONDS
 
                 rgb = cv2.cvtColor(analysis_frame, cv2.COLOR_BGR2RGB)
@@ -178,15 +181,19 @@ def main() -> int:
                     draw_arm(frame, arms["right"], (255, 180, 0))
                 else:
                     smoother.reset()
-                    wave_detector.reset_arm("left")
-                    wave_detector.reset_arm("right")
+                    for side in ("left", "right"):
+                        wave_detector.update(side, None, now)
+
+                if recorder.cancel_if_tracking_lost(now):
+                    save_status = "Recording cancelled - pose landmarks lost"
+                    save_status_until = now + DETECTION_MESSAGE_SECONDS
 
                 if wave_detected:
                     detected_until = now + DETECTION_MESSAGE_SECONDS
                     if sole_match:
                         face_id, name = sole_match
                         if recorder.start(detected_side, face_id, now):
-                            save_status = f"Recording wave for {name}"
+                            save_status = f"Recording: wave for {name}"
                         else:
                             save_status = f"Wave recording already active for {name}"
                     else:
@@ -196,23 +203,32 @@ def main() -> int:
                 completed = recorder.finish_if_ready(now)
                 if completed is not None:
                     face_id, sequence = completed
-                    add_gesture(face_id, "wave", serialize_landmark_sequence(sequence))
-                    recorded_name = next(
-                        (name for known_id, name in matches if known_id == face_id),
-                        "recognized person",
-                    )
-                    save_status = f"Saved {len(sequence)} wave landmarks for {recorded_name}"
+                    try:
+                        add_gesture(
+                            face_id, "wave", serialize_landmark_sequence(sequence)
+                        )
+                        recorded_name = next(
+                            (name for known_id, name in matches if known_id == face_id),
+                            "recognized person",
+                        )
+                        save_status = (
+                            f"Saved {len(sequence)} wave landmarks for {recorded_name}"
+                        )
+                    except (sqlite3.Error, LookupError, ValueError, OSError):
+                        save_status = "Wave not saved - database write failed"
                     save_status_until = now + DETECTION_MESSAGE_SECONDS
 
                 gesture_status = (
-                    "Gesture: WAVE DETECTED" if now < detected_until else "No gesture"
+                    "Current Gesture: WAVE DETECTED"
+                    if now < detected_until
+                    else "Current Gesture: None"
                 )
                 draw_integration_status(
                     frame,
                     recognition_status,
                     saved_gesture_status,
                     gesture_status,
-                    save_status if now < save_status_until else "No gesture saved",
+                    save_status if now < save_status_until else "Recording: None",
                 )
                 display_frame = frame
                 if sole_match:

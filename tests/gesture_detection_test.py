@@ -32,9 +32,13 @@ class WaveDetectorTests(unittest.TestCase):
         self.assertTrue(results[-1])
 
     def test_slower_three_reversal_wave_triggers(self):
-        results = self.feed([0.40, 0.50, 0.40, 0.50, 0.40], step=1.1)
+        results = self.feed([0.40, 0.50, 0.40, 0.50, 0.40], step=0.9)
         self.assertEqual(results.count(True), 1)
         self.assertTrue(results[-1])
+
+    def test_one_way_raised_arm_movement_is_not_a_wave(self):
+        results = self.feed([0.30, 0.40, 0.50, 0.60, 0.70])
+        self.assertFalse(any(results))
 
     def test_insufficient_movement_does_not_trigger(self):
         results = self.feed([0.40, 0.44, 0.39, 0.45, 0.40, 0.44])

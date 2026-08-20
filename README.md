@@ -1,7 +1,7 @@
 # MIMIC
 
-MIMIC is a final year project workspace. The current milestone adds a basic
-OpenCV webcam test and Haar Cascade face detection.
+MIMIC is a final year project workspace integrating YuNet/SFace face identity,
+MediaPipe pose tracking, wave recording, SQLite persistence, and replay.
 
 ## Setup
 
@@ -118,6 +118,13 @@ and normalized x/y coordinates; no camera frame or face image is stored. The
 NumPy `float32` array is serialized with pickling disabled into
 `gestures.gesture_data`. A later wave updates the existing person's `wave` row
 instead of inserting a duplicate.
+
+Recording pose history is scoped to the sole recognized face and is cleared
+when that person leaves or ownership becomes unknown or ambiguous. Brief pose
+landmark dropouts are tolerated, while sustained loss cancels an active
+recording. Invalid/non-finite landmark samples are ignored and database read or
+write errors are reported in the preview without assigning data to another
+person.
 
 When exactly one registered person is visible and their saved wave has valid
 landmark data, a side panel animates the stored shoulder-elbow-wrist stick arm
