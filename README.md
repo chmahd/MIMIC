@@ -2,7 +2,7 @@
 
 ## Overview
 
-MIMIC is a final-year computer-vision project that identifies a registered person, tracks their body and arm movement, and detects a wave in real time. It records the motion as landmarks, stores the gesture against the person's identity in SQLite, and can later retrieve and visually replay the saved movement.
+MIMIC is a Final Year Project (FYP) focused on computer vision. It identifies a registered person, tracks their body and arm movements, and detects a wave gesture in real time. The system records the movement as body landmarks, stores the gesture against the person’s identity in SQLite, and can later retrieve and visually replay the saved motion.
 
 ## Key Features
 
