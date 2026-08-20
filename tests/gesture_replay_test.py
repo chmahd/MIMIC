@@ -1,0 +1,119 @@
+"""Non-camera tests for wave landmark recording and replay rendering."""
+
+import sys
+import unittest
+from pathlib import Path
+
+import numpy as np
+
+
+REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
+if str(REPOSITORY_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPOSITORY_ROOT))
+
+from gestures.gesture_detection import ArmPoints, WaveDetector  # noqa: E402
+from gestures.gesture_replay import (  # noqa: E402
+    LANDMARK_COLUMNS,
+    MAX_RECORDING_FRAMES,
+    WaveLandmarkRecorder,
+    deserialize_landmark_sequence,
+    render_replay_frame,
+    scale_landmarks,
+    serialize_landmark_sequence,
+)
+
+
+def points(offset=0.0):
+    return ArmPoints(
+        shoulder=(0.4 + offset, 0.5),
+        elbow=(0.5 + offset, 0.35),
+        wrist=(0.6 + offset, 0.2),
+    )
+
+
+class GestureReplayTests(unittest.TestCase):
+    def sample_sequence(self):
+        return np.asarray(
+            [
+                [0.0, 0.0, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7],
+                [0.1, 0.0, 0.3, 0.3, 0.5, 0.5, 0.7, 0.7],
+            ],
+            dtype=np.float32,
+        )
+
+    def test_serialization_round_trip_preserves_shape_and_data(self):
+        sequence = self.sample_sequence()
+        restored = deserialize_landmark_sequence(serialize_landmark_sequence(sequence))
+        self.assertIsNotNone(restored)
+        self.assertEqual(restored.shape, (2, LANDMARK_COLUMNS))
+        self.assertEqual(restored.dtype, np.float32)
+        np.testing.assert_array_equal(restored, sequence)
+
+    def test_malformed_and_empty_data_are_unavailable(self):
+        self.assertIsNone(deserialize_landmark_sequence(None))
+        self.assertIsNone(deserialize_landmark_sequence(b""))
+        self.assertIsNone(deserialize_landmark_sequence(b"not NumPy data"))
+        malformed_shape = np.ones((2, 3), dtype=np.float32)
+        output = __import__("io").BytesIO()
+        np.save(output, malformed_shape, allow_pickle=False)
+        self.assertIsNone(deserialize_landmark_sequence(output.getvalue()))
+
+    def test_recorder_keeps_pre_and_post_roll_with_a_fixed_cap(self):
+        recorder = WaveLandmarkRecorder()
+        for index in range(25):
+            recorder.observe("left", points(), index * 0.05)
+        self.assertTrue(recorder.start("left", 42, 1.2))
+        completed = None
+        for index in range(25, 45):
+            timestamp = index * 0.05
+            recorder.observe("left", points(0.001 * (index - 25)), timestamp)
+            completed = recorder.finish_if_ready(timestamp)
+            if completed:
+                break
+        self.assertIsNotNone(completed)
+        face_id, sequence = completed
+        self.assertEqual(face_id, 42)
+        self.assertEqual(sequence.shape[1], LANDMARK_COLUMNS)
+        self.assertLessEqual(len(sequence), MAX_RECORDING_FRAMES)
+        self.assertGreater(len(sequence), 1)
+        self.assertAlmostEqual(float(sequence[0, 0]), 0.0)
+
+    def test_detected_wave_reaches_serialized_recording(self):
+        detector = WaveDetector()
+        recorder = WaveLandmarkRecorder()
+        completed = None
+        xs = [0.40, 0.50, None, 0.40, 0.50, 0.40]
+        for index, wrist_x in enumerate(xs):
+            timestamp = index * 0.10
+            sample = None if wrist_x is None else points(wrist_x - 0.60)
+            recorder.observe("left", sample, timestamp)
+            if detector.update("left", sample, timestamp):
+                self.assertTrue(recorder.start("left", 42, timestamp))
+
+        for index in range(6, 12):
+            timestamp = index * 0.10
+            sample = points()
+            recorder.observe("left", sample, timestamp)
+            completed = recorder.finish_if_ready(timestamp)
+            if completed is not None:
+                break
+
+        self.assertIsNotNone(completed)
+        face_id, sequence = completed
+        self.assertEqual(face_id, 42)
+        restored = deserialize_landmark_sequence(serialize_landmark_sequence(sequence))
+        self.assertIsNotNone(restored)
+        self.assertGreater(len(restored), 1)
+
+    def test_coordinate_scaling_and_frame_generation(self):
+        sequence = self.sample_sequence()
+        scaled = scale_landmarks(sequence[0], width=200, height=100, padding=10)
+        self.assertEqual(scaled, [(46, 34), (82, 50), (118, 66)])
+        frame = render_replay_frame(sequence, 1, "Test Person", width=200, height=100)
+        self.assertEqual(frame.shape, (100, 200, 3))
+        self.assertEqual(frame.dtype, np.uint8)
+        self.assertGreater(int(frame.max()), 28)
+
+
+if __name__ == "__main__":
+    unittest.main()

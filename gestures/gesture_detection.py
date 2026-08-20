@@ -19,9 +19,10 @@ WINDOW_NAME = "MIMIC Gesture Detection"
 # counted after the wrist has travelled this far from its latest turning point.
 MIN_HORIZONTAL_MOVEMENT = 0.08
 REQUIRED_DIRECTION_CHANGES = 3
-WAVE_TIME_WINDOW_SECONDS = 2.0
+WAVE_TIME_WINDOW_SECONDS = 3.0
 WAVE_COOLDOWN_SECONDS = 2.0
 WRIST_ABOVE_SHOULDER_MARGIN = 0.02
+TRACKING_GAP_GRACE_SECONDS = 0.25
 DETECTION_MESSAGE_SECONDS = 1.0
 
 LEFT_ARM = (11, 13, 15)  # shoulder, elbow, wrist
@@ -47,12 +48,14 @@ class WaveDetector:
         time_window: float = WAVE_TIME_WINDOW_SECONDS,
         cooldown: float = WAVE_COOLDOWN_SECONDS,
         raised_margin: float = WRIST_ABOVE_SHOULDER_MARGIN,
+        tracking_gap_grace: float = TRACKING_GAP_GRACE_SECONDS,
     ) -> None:
         self.min_horizontal_movement = min_horizontal_movement
         self.required_direction_changes = required_direction_changes
         self.time_window = time_window
         self.cooldown = cooldown
         self.raised_margin = raised_margin
+        self.tracking_gap_grace = tracking_gap_grace
         self._arms = {"left": self._new_arm_state(), "right": self._new_arm_state()}
         self._last_detection = float("-inf")
 
@@ -62,6 +65,7 @@ class WaveDetector:
             "turning_x": None,
             "direction": 0,
             "changes": deque(),
+            "last_raised_at": None,
         }
 
     def reset_arm(self, side: str) -> None:
@@ -71,11 +75,17 @@ class WaveDetector:
         """Consume one reliable arm sample and return True for a new wave."""
         if side not in self._arms:
             raise ValueError(f"Unsupported arm side: {side}")
-        if points is None or points.wrist[1] > points.shoulder[1] - self.raised_margin:
+        state = self._arms[side]
+        if points is None:
+            last_raised_at = state["last_raised_at"]
+            if last_raised_at is None or timestamp - last_raised_at > self.tracking_gap_grace:
+                self.reset_arm(side)
+            return False
+        if points.wrist[1] > points.shoulder[1] - self.raised_margin:
             self.reset_arm(side)
             return False
 
-        state = self._arms[side]
+        state["last_raised_at"] = timestamp
         changes = state["changes"]
         while changes and timestamp - changes[0] > self.time_window:
             changes.popleft()

@@ -7,6 +7,7 @@ from pathlib import Path
 
 import cv2
 import mediapipe as mp
+import numpy as np
 
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
@@ -16,7 +17,6 @@ if str(REPOSITORY_ROOT) not in sys.path:
 from database.database_manager import (  # noqa: E402
     add_gesture,
     get_gestures_for_face,
-    gesture_exists_for_face,
     initialize_database,
 )
 from face.face_encoding import create_face_encoding, detect_faces, load_face_models  # noqa: E402
@@ -32,6 +32,12 @@ from gestures.gesture_detection import (  # noqa: E402
     WaveDetector,
     draw_arm,
     reliable_arm_points,
+)
+from gestures.gesture_replay import (  # noqa: E402
+    WaveLandmarkRecorder,
+    WaveReplay,
+    render_unavailable_frame,
+    serialize_landmark_sequence,
 )
 from tracking.pose_tracking import (  # noqa: E402
     LandmarkSmoother,
@@ -76,6 +82,9 @@ def main() -> int:
 
             smoother = LandmarkSmoother()
             wave_detector = WaveDetector()
+            recorder = WaveLandmarkRecorder()
+            replay = WaveReplay()
+            replay_identity = None
             started_at = time.monotonic()
             last_pose_timestamp = -1
             detected_until = 0.0
@@ -115,15 +124,31 @@ def main() -> int:
                         if saved_gestures
                         else "Saved Gesture: None"
                     )
+                    if replay_identity != sole_match[0]:
+                        replay.clear()
+                        replay_identity = sole_match[0]
                 elif len(faces) > 1:
                     recognition_status = "Multiple faces - ownership ambiguous"
                     saved_gesture_status = "Saved Gesture: Not retrieved"
+                    replay.clear()
+                    replay_identity = None
                 elif faces.size:
                     recognition_status = "Unknown face"
                     saved_gesture_status = "Saved Gesture: Not retrieved"
+                    replay.clear()
+                    replay_identity = None
                 else:
                     recognition_status = "No face detected"
                     saved_gesture_status = "Saved Gesture: Not retrieved"
+                    replay.clear()
+                    replay_identity = None
+
+                if recorder.is_recording and (
+                    sole_match is None or sole_match[0] != recorder.face_id
+                ):
+                    recorder.cancel()
+                    save_status = "Recording cancelled - recognized person changed"
+                    save_status_until = now + DETECTION_MESSAGE_SECONDS
 
                 rgb = cv2.cvtColor(analysis_frame, cv2.COLOR_BGR2RGB)
                 image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
@@ -143,8 +168,12 @@ def main() -> int:
                     smoothed = smoother.update(landmarks, reliable)
                     arms["left"] = reliable_arm_points(landmarks, smoothed, LEFT_ARM)
                     arms["right"] = reliable_arm_points(landmarks, smoothed, RIGHT_ARM)
+                    detected_side = None
                     for side in ("left", "right"):
-                        wave_detected = wave_detector.update(side, arms[side], now) or wave_detected
+                        recorder.observe(side, arms[side], now)
+                        if wave_detector.update(side, arms[side], now):
+                            detected_side = side
+                            wave_detected = True
                     draw_arm(frame, arms["left"], (0, 255, 0))
                     draw_arm(frame, arms["right"], (255, 180, 0))
                 else:
@@ -156,13 +185,23 @@ def main() -> int:
                     detected_until = now + DETECTION_MESSAGE_SECONDS
                     if sole_match:
                         face_id, name = sole_match
-                        if gesture_exists_for_face(face_id, "wave"):
-                            save_status = f"Wave already saved for {name}"
+                        if recorder.start(detected_side, face_id, now):
+                            save_status = f"Recording wave for {name}"
                         else:
-                            add_gesture(face_id, "wave")
-                            save_status = f"Saved gesture for {name}"
+                            save_status = f"Wave recording already active for {name}"
                     else:
                         save_status = "Wave not saved - one recognized face required"
+                    save_status_until = now + DETECTION_MESSAGE_SECONDS
+
+                completed = recorder.finish_if_ready(now)
+                if completed is not None:
+                    face_id, sequence = completed
+                    add_gesture(face_id, "wave", serialize_landmark_sequence(sequence))
+                    recorded_name = next(
+                        (name for known_id, name in matches if known_id == face_id),
+                        "recognized person",
+                    )
+                    save_status = f"Saved {len(sequence)} wave landmarks for {recorded_name}"
                     save_status_until = now + DETECTION_MESSAGE_SECONDS
 
                 gesture_status = (
@@ -175,7 +214,29 @@ def main() -> int:
                     gesture_status,
                     save_status if now < save_status_until else "No gesture saved",
                 )
-                cv2.imshow(WINDOW_NAME, frame)
+                display_frame = frame
+                if sole_match:
+                    wave_row = next(
+                        (
+                            row for row in saved_gestures
+                            if row["gesture_name"].lower() == "wave"
+                        ),
+                        None,
+                    )
+                    if wave_row is not None:
+                        replay.start_once(
+                            (wave_row["id"], wave_row["created_at"]),
+                            wave_row["gesture_data"],
+                            sole_match[1],
+                            now,
+                        )
+                        replay_frame = replay.frame(now, frame.shape[0])
+                        if replay_frame is None:
+                            replay_frame = render_unavailable_frame(
+                                sole_match[1], frame.shape[0]
+                            )
+                        display_frame = np.hstack((frame, replay_frame))
+                cv2.imshow(WINDOW_NAME, display_frame)
                 if cv2.waitKey(1) & 0xFF in (ord("q"), ord("Q"), 27):
                     return 0
     except (sqlite3.Error, FileNotFoundError, LookupError, OSError, RuntimeError, cv2.error) as error:
