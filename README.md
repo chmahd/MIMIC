@@ -1,11 +1,147 @@
 # MIMIC
 
-MIMIC is a final year project workspace integrating YuNet/SFace face identity,
-MediaPipe pose tracking, wave recording, SQLite persistence, and replay.
+## Overview
+
+MIMIC is a final-year computer-vision project that identifies a registered person, tracks their body and arm movement, and detects a wave in real time. It records the motion as landmarks, stores the gesture against the person's identity in SQLite, and can later retrieve and visually replay the saved movement.
+
+## Key Features
+
+- Real-time webcam processing
+- Face registration and recognition with YuNet and SFace
+- Body tracking with MediaPipe
+- Wave detection and landmark-based gesture recording
+- SQLite identity and gesture linking
+- Saved gesture retrieval and landmark replay
+- Safety handling for unknown and multiple faces
+- Automated non-camera tests for core behavior
+
+## How It Works
+
+1. The camera supplies frames to the integrated runtime.
+2. YuNet detects faces and facial landmarks.
+3. SFace creates an embedding and compares it with registered identities.
+4. MediaPipe Pose tracks body landmarks for the recognized person.
+5. `WaveDetector` identifies a raised hand moving horizontally with repeated direction changes.
+6. The recorder captures the triggering arm's shoulder, elbow, and wrist motion.
+7. SQLite stores the recording against the recognized person's `face_id`.
+8. Later recognition retrieves that person's saved gesture.
+9. The replay renderer animates the stored landmarks.
+
+```text
+Camera -> YuNet face detection -> SFace embedding/recognition
+       -> MediaPipe pose tracking -> wave detection -> landmark recording
+       -> SQLite save -> gesture retrieval -> replay
+```
+
+## Architecture
+
+```mermaid
+flowchart TB
+    Webcam[Webcam] --> App[app/app.py<br/>Integrated runtime]
+
+    subgraph Face[Face Pipeline]
+        YuNet[YuNet<br/>face detection] --> SFace[SFace<br/>embedding and recognition]
+        Faces[(SQLite faces)] -->|stored encoding| SFace
+    end
+
+    subgraph Pose[Pose and Gesture Pipeline]
+        MediaPipe[MediaPipe Pose] --> Wave[WaveDetector] --> Recorder[Landmark Recorder]
+    end
+
+    subgraph Retrieval[Gesture Retrieval and Replay]
+        Gestures[(SQLite gestures)] --> Renderer[Replay Renderer]
+    end
+
+    App --> YuNet
+    App --> MediaPipe
+    SFace -->|recognized face_id| App
+    App -->|recognized face_id| Recorder
+    Recorder -->|gesture_data and face_id| Gestures
+    Faces -->|faces.id = gestures.face_id| Gestures
+    Renderer --> App
+```
+
+See [docs/architecture.md](docs/architecture.md) for the expanded architecture, runtime flow, database relationship, and recording/replay sequence.
+
+## Project Structure
+
+```text
+MIMIC/
+|-- app/
+|   `-- app.py                    # Integrated recognition, recording, retrieval, and replay
+|-- face/
+|   |-- face_detection.py         # Webcam helper and standalone detection preview
+|   |-- face_encoding.py          # YuNet/SFace loading, embeddings, and serialization
+|   |-- register_face.py          # Registers or replaces one face embedding
+|   `-- recognize_face.py         # Recognizes registered faces
+|-- tracking/
+|   `-- pose_tracking.py          # MediaPipe tracking and landmark smoothing
+|-- gestures/
+|   |-- gesture_detection.py      # WaveDetector and standalone wave preview
+|   `-- gesture_replay.py         # Recording, serialization, and replay rendering
+|-- database/
+|   |-- init_db.py                # Creates the SQLite schema
+|   `-- database_manager.py       # Face and gesture persistence helpers
+|-- tests/                        # Non-camera automated tests
+|-- data/models/                  # Pretrained YuNet, SFace, and MediaPipe models
+`-- requirements.txt              # Python dependencies
+```
+
+## Technologies
+
+- Python
+- OpenCV
+- OpenCV Zoo YuNet
+- OpenCV Zoo SFace
+- MediaPipe Tasks Vision
+- NumPy
+- SQLite
+
+## Models
+
+MIMIC uses established pretrained, open-source computer-vision models rather than training every component from scratch:
+
+- **YuNet** detects faces and five-point facial landmarks.
+- **SFace** creates face embeddings and performs similarity-based recognition.
+- **MediaPipe Pose Landmarker** produces body landmarks for tracking and gesture analysis.
+
+The existing model provenance is preserved:
+
+- [YuNet model](https://github.com/opencv/opencv_zoo/blob/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx) — SHA-256 `8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4`
+- [SFace model](https://github.com/opencv/opencv_zoo/blob/main/models/face_recognition_sface/face_recognition_sface_2021dec.onnx) — SHA-256 `0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79`
+
+## Database Design
+
+SQLite stores identities in `faces` and learned gestures in `gestures`. Their foreign-key relationship is `faces.id -> gestures.face_id`.
+
+- `faces.encoding` stores the safely serialized NumPy SFace embedding.
+- `gestures.gesture_name` stores the gesture label, currently `wave`.
+- `gestures.gesture_data` stores the serialized motion-landmark sequence.
+
+No raw camera frame is required for gesture recording. Private local database contents are not included in this documentation.
+
+## Gesture Recording Format
+
+A recording is safely serialized with NumPy pickling disabled. After validation, it is a `float32` array with shape `(N, 8)`, where `N` is at most 30 samples. Positions use normalized image coordinates.
+
+| Column | Value |
+|---:|---|
+| 0 | `relative_time_seconds` |
+| 1 | `arm_side` (`0` left, `1` right) |
+| 2 | `shoulder_x` |
+| 3 | `shoulder_y` |
+| 4 | `elbow_x` |
+| 5 | `elbow_y` |
+| 6 | `wrist_x` |
+| 7 | `wrist_y` |
+
+## Wave Detection
+
+The hand must be raised above its shoulder and move far enough horizontally. Direction reversals are counted within a three-second detection window, and a cooldown reduces duplicate triggers. Brief tracking gaps are tolerated; unreliable landmarks do not produce samples.
 
 ## Setup
 
-Run these commands from the repository root:
+From the repository root in Windows PowerShell:
 
 ```powershell
 python -m venv .venv
@@ -14,146 +150,43 @@ python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 ```
 
-If OpenCV 5 was installed earlier, reinstall the pinned dependency:
-
-```powershell
-python -m pip install --force-reinstall -r requirements.txt
-```
-
-## Run Camera Test
-
-```powershell
-python tests\camera_test.py
-```
-
-The camera preview opens the default Windows webcam. Press `Q` or `ESC` while
-the preview window is active to close it safely.
-
-## Run Face Detection
-
-```powershell
-python face\face_detection.py
-```
-
-The face detection preview opens the default Windows webcam, detects visible
-faces using OpenCV's Haar Cascade classifier, draws a rectangle around each
-face, and displays `Face Detected` above each detection. Press `Q` or `ESC`
-while the preview window is active to close it safely.
-
-## Register a Face
-
-```powershell
-python face\register_face.py
-```
-
-Enter the person's name before the camera opens. The preview requires exactly
-one visible face. Press `S` to create and store the face encoding, or press `Q`
-or `ESC` to cancel. Registering an existing name requires explicit confirmation
-before its stored encoding is replaced.
-
-Registration uses OpenCV Zoo's `face_detection_yunet_2023mar.onnx` to detect a
-face and its five landmarks. OpenCV's `FaceRecognizerSF.alignCrop()` uses those
-landmarks to align the face before `face_recognition_sface_2021dec.onnx`
-produces a 128-value `float32` SFace embedding. The embedding is serialized as
-a NumPy binary value and stored in the existing SQLite `faces.encoding` BLOB.
-
-## Recognize Faces
-
-```powershell
-python face\recognize_face.py
-```
-
-The live preview uses YuNet landmarks to align every visible face and SFace
-cosine similarity to compare it with registered embeddings. It labels matched
-people by name and all unmatched faces as `Unknown`. Press `Q` or `ESC` to
-close safely.
-
-Both ONNX files under `data/models/` were downloaded unchanged from these
-official OpenCV Zoo locations:
-
-- [face_detection_yunet_2023mar.onnx](https://github.com/opencv/opencv_zoo/blob/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx)
-  (`SHA-256: 8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4`)
-- [face_recognition_sface_2021dec.onnx](https://github.com/opencv/opencv_zoo/blob/main/models/face_recognition_sface/face_recognition_sface_2021dec.onnx)
-  (`SHA-256: 0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79`)
-
-## Run Body Tracking
-
-```powershell
-python tracking\pose_tracking.py
-```
-
-The body tracking preview uses the existing MediaPipe Pose Landmarker Full
-model to track one person, draw the major body joints, and display tracking
-status and FPS. Press `Q` or `ESC` while the preview window is active to close
-it safely.
-
-## Run Gesture Detection
-
-```powershell
-python gestures\gesture_detection.py
-```
-
-Raise either wrist above its shoulder and move it left and right repeatedly to
-detect a wave. The preview shows arm state, detection feedback, and FPS. Press
-`Q` or `ESC` while the preview window is active to close safely.
-
-## Run Integrated Face + Gesture Retrieval and Wave Saving
-
-```powershell
-python app\app.py
-```
-
-The integrated preview opens the webcam once, recognizes faces with YuNet and
-SFace, and runs the existing MediaPipe wave detector on each corresponding
-frame. When exactly one registered person is recognized, the preview retrieves
-and displays gesture labels linked to that person's database face id. A wave is
-saved to SQLite only when exactly one face is visible and it matches a
-registered face.
-
-The recorder reuses the smoothed MediaPipe pose output and samples only the
-triggering arm's shoulder, elbow, and wrist at up to 20 Hz. Detection starts a
-short recording made from up to one second of pre-roll plus half a second of
-post-roll, capped at 30 samples. Each sample contains relative time, arm side,
-and normalized x/y coordinates; no camera frame or face image is stored. The
-NumPy `float32` array is serialized with pickling disabled into
-`gestures.gesture_data`. A later wave updates the existing person's `wave` row
-instead of inserting a duplicate.
-
-Recording pose history is scoped to the sole recognized face and is cleared
-when that person leaves or ownership becomes unknown or ambiguous. Brief pose
-landmark dropouts are tolerated, while sustained loss cancels an active
-recording. Invalid/non-finite landmark samples are ignored and database read or
-write errors are reported in the preview without assigning data to another
-person.
-
-When exactly one registered person is visible and their saved wave has valid
-landmark data, a side panel animates the stored shoulder-elbow-wrist stick arm
-using the recorded timing. It shows the gesture, person's name, and frame
-progress, and does not restart every camera frame. Missing, empty, or malformed
-data displays `Replay unavailable` while the saved gesture label remains
-visible. Unknown or multiple faces never retrieve or replay another person's
-gesture. Press `Q` or `ESC` to close safely.
-
-## Initialize Database
+The application initializes the database when needed. It can also be initialized explicitly:
 
 ```powershell
 python database\init_db.py
 ```
 
-This creates `mimic.db` in the repository root with the initial `faces` and
-`gestures` tables.
-
-## Run Database Test
+Register a person, then start the integrated runtime:
 
 ```powershell
-python tests\database_test.py
+python face\register_face.py
+python app\app.py
 ```
 
-The database test initializes the schema, verifies face-specific read-only
-gesture retrieval (including empty results), prints `PASS` or `FAIL`, and
-cleans up its sample rows before exiting.
+Press `Q` or `Esc` in a preview window to close it safely.
 
-## Run Non-Camera Tests
+## Usage
+
+```powershell
+# Face registration
+python face\register_face.py
+
+# Face recognition
+python face\recognize_face.py
+
+# Body tracking
+python tracking\pose_tracking.py
+
+# Wave detection
+python gestures\gesture_detection.py
+
+# Integrated MIMIC
+python app\app.py
+```
+
+## Testing
+
+These automated tests do not require a camera:
 
 ```powershell
 python tests\database_test.py
@@ -162,7 +195,41 @@ python tests\gesture_detection_test.py
 python tests\gesture_replay_test.py
 ```
 
-The replay tests cover safe landmark serialization, the stored array shape,
-bounded pre/post-roll recording, malformed data, coordinate scaling, and
-GUI-independent replay frame generation. The database test verifies that a
-second wave save updates the existing row and does not create a duplicate.
+Syntax compilation:
+
+```powershell
+python -m compileall -q app database face gestures tracking tests
+```
+
+## Runtime Safety / Edge Cases
+
+- **No face:** no identity is assigned and saved gestures are not retrieved.
+- **Unknown face:** the person cannot own a recording.
+- **Multiple faces:** ownership is ambiguous, so saving and retrieval are disabled.
+- **Missing gesture:** no saved gesture is reported.
+- **Malformed `gesture_data`:** invalid data is rejected and replay is unavailable.
+- **Face ownership change during recording:** history is cleared and recording is cancelled.
+- **Temporary or sustained pose loss:** brief loss is tolerated; sustained loss cancels recording.
+- **Database read/write failure:** failure is reported without assigning data to another person.
+- **Camera failure:** startup and read errors produce a clear error and safe cleanup.
+
+## Current Limitations
+
+- The current system supports one gesture type: wave.
+- Replay visualizes landmarks rather than raw video.
+- Recognition depends on lighting, camera quality, and face visibility.
+- Multi-person gesture ownership is intentionally restricted for safety.
+- The implementation is desktop- and webcam-based.
+
+## Future Work
+
+- More gesture types
+- Richer replay and visualization
+- Simultaneous multi-user gesture handling
+- A user interface or dashboard
+- Gesture comparison and scoring
+- Improved robustness and performance
+
+## Contributors
+
+See the repository's GitHub contributors page for project contributors.
