@@ -16,6 +16,7 @@ from gestures.gesture_replay import (  # noqa: E402
     LANDMARK_COLUMNS,
     MAX_RECORDING_FRAMES,
     WaveLandmarkRecorder,
+    WaveReplay,
     deserialize_landmark_sequence,
     render_replay_frame,
     scale_landmarks,
@@ -60,6 +61,7 @@ class GestureReplayTests(unittest.TestCase):
 
     def test_recorder_keeps_pre_and_post_roll_with_a_fixed_cap(self):
         recorder = WaveLandmarkRecorder()
+        recorder.set_owner(42)
         for index in range(25):
             recorder.observe("left", points(), index * 0.05)
         self.assertTrue(recorder.start("left", 42, 1.2))
@@ -81,6 +83,7 @@ class GestureReplayTests(unittest.TestCase):
     def test_detected_wave_reaches_serialized_recording(self):
         detector = WaveDetector()
         recorder = WaveLandmarkRecorder()
+        recorder.set_owner(42)
         completed = None
         xs = [0.40, 0.50, None, 0.40, 0.50, 0.40]
         for index, wrist_x in enumerate(xs):
@@ -104,6 +107,67 @@ class GestureReplayTests(unittest.TestCase):
         restored = deserialize_landmark_sequence(serialize_landmark_sequence(sequence))
         self.assertIsNotNone(restored)
         self.assertGreater(len(restored), 1)
+
+    def test_recording_cancels_and_clears_preroll_when_owner_changes(self):
+        recorder = WaveLandmarkRecorder()
+        recorder.set_owner(42)
+        recorder.observe("left", points(), 0.0)
+        self.assertTrue(recorder.start("left", 42, 0.0))
+
+        self.assertTrue(recorder.set_owner(None))
+        self.assertFalse(recorder.is_recording)
+        self.assertFalse(recorder.start("left", 42, 0.1))
+
+        recorder.set_owner(99)
+        recorder.observe("left", points(0.1), 0.2)
+        self.assertTrue(recorder.start("left", 99, 0.2))
+        completed = recorder.finish_if_ready(0.71)
+        self.assertIsNotNone(completed)
+        face_id, sequence = completed
+        self.assertEqual(face_id, 99)
+        self.assertEqual(len(sequence), 1)
+
+    def test_unknown_or_ambiguous_owner_cannot_record(self):
+        recorder = WaveLandmarkRecorder()
+        recorder.observe("left", points(), 0.0)
+        self.assertFalse(recorder.start("left", 42, 0.0))
+        recorder.set_owner(42)
+        recorder.observe("left", points(), 0.1)
+        recorder.set_owner(None)
+        self.assertFalse(recorder.start("left", 42, 0.2))
+
+    def test_sustained_landmark_loss_cancels_but_brief_loss_does_not(self):
+        recorder = WaveLandmarkRecorder()
+        recorder.set_owner(42)
+        recorder.observe("left", points(), 0.0)
+        self.assertTrue(recorder.start("left", 42, 0.0))
+        self.assertFalse(recorder.cancel_if_tracking_lost(0.2))
+        self.assertTrue(recorder.cancel_if_tracking_lost(0.3))
+        self.assertFalse(recorder.is_recording)
+
+    def test_non_finite_or_unnormalized_samples_are_ignored(self):
+        recorder = WaveLandmarkRecorder()
+        recorder.set_owner(42)
+        recorder.observe("left", points(float("nan")), 0.0)
+        recorder.observe("left", points(0.7), 0.1)
+        self.assertTrue(recorder.start("left", 42, 0.2))
+        self.assertIsNone(recorder.finish_if_ready(0.7))
+
+    def test_replay_does_not_restart_for_same_version(self):
+        replay = WaveReplay()
+        data = serialize_landmark_sequence(self.sample_sequence())
+        self.assertTrue(replay.start_once((7, "v1"), data, "Alice", 10.0))
+        self.assertTrue(replay.start_once((7, "v1"), data, "Alice", 12.0))
+        self.assertEqual(replay.started_at, 10.0)
+        self.assertTrue(replay.start_once((7, "v2"), data, "Alice", 12.0))
+        self.assertEqual(replay.started_at, 12.0)
+
+    def test_missing_or_malformed_replay_is_cached_as_unavailable(self):
+        replay = WaveReplay()
+        self.assertFalse(replay.start_once((7, "v1"), None, "Alice", 10.0))
+        self.assertFalse(replay.start_once((7, "v1"), b"bad", "Alice", 12.0))
+        self.assertEqual(replay.started_at, 10.0)
+        self.assertIsNone(replay.frame(13.0, 100))
 
     def test_coordinate_scaling_and_frame_generation(self):
         sequence = self.sample_sequence()

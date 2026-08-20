@@ -8,7 +8,7 @@ from io import BytesIO
 import cv2
 import numpy as np
 
-from gestures.gesture_detection import ArmPoints
+from gestures.gesture_detection import ArmPoints, TRACKING_GAP_GRACE_SECONDS
 
 
 MAX_RECORDING_FRAMES = 30
@@ -36,7 +36,7 @@ def arm_sample(points: ArmPoints, timestamp: float, side: str) -> np.ndarray:
             *points.elbow,
             *points.wrist,
         ),
-        dtype=np.float32,
+        dtype=np.float64,
     )
 
 
@@ -65,7 +65,7 @@ def _validate_sequence(sequence: np.ndarray) -> np.ndarray:
         raise ValueError(f"Expected a non-empty (frames, {LANDMARK_COLUMNS}) array.")
     if len(value) > MAX_RECORDING_FRAMES or not np.issubdtype(value.dtype, np.number):
         raise ValueError("Gesture sequence has an unsupported size or data type.")
-    value = np.asarray(value, dtype=np.float32)
+    value = np.asarray(value, dtype=np.float64)
     if not np.isfinite(value).all():
         raise ValueError("Gesture sequence contains non-finite values.")
     if not np.isin(value[:, 1], (LEFT_SIDE_CODE, RIGHT_SIDE_CODE)).all():
@@ -76,7 +76,7 @@ def _validate_sequence(sequence: np.ndarray) -> np.ndarray:
         raise ValueError("Gesture timestamps must be monotonic.")
     result = value.copy()
     result[:, 0] -= result[0, 0]
-    return result
+    return result.astype(np.float32)
 
 
 class WaveLandmarkRecorder:
@@ -89,6 +89,8 @@ class WaveLandmarkRecorder:
         self._active_face_id: int | None = None
         self._detected_at = 0.0
         self._recording: list[np.ndarray] = []
+        self._owner_face_id: int | None = None
+        self._last_active_sample_at: float | None = None
 
     @property
     def is_recording(self) -> bool:
@@ -98,27 +100,66 @@ class WaveLandmarkRecorder:
     def face_id(self) -> int | None:
         return self._active_face_id
 
+    def set_owner(self, face_id: int | None) -> bool:
+        """Reset all pose history when ownership becomes invalid or changes."""
+        if face_id == self._owner_face_id:
+            return False
+        was_recording = self.is_recording
+        self.cancel()
+        self._buffers = {"left": deque(), "right": deque()}
+        self._last_sample = {"left": float("-inf"), "right": float("-inf")}
+        self._owner_face_id = face_id
+        return was_recording
+
     def observe(self, side: str, points: ArmPoints | None, timestamp: float) -> None:
         """Sample a reliable arm at no more than 20 Hz."""
-        if points is None or timestamp - self._last_sample[side] < SAMPLE_INTERVAL_SECONDS:
+        if side not in self._buffers:
+            raise ValueError(f"Unsupported arm side: {side}")
+        if self._owner_face_id is None or points is None:
+            return
+        if timestamp - self._last_sample[side] < SAMPLE_INTERVAL_SECONDS:
+            return
+        try:
+            sample = arm_sample(points, timestamp, side)
+            _validate_sequence(sample.reshape(1, -1))
+        except (TypeError, ValueError, OverflowError):
             return
         self._last_sample[side] = timestamp
-        sample = arm_sample(points, timestamp, side)
         buffer = self._buffers[side]
         buffer.append(sample)
         while buffer and timestamp - float(buffer[0][0]) > PRE_ROLL_SECONDS:
             buffer.popleft()
         if self._active_side == side and len(self._recording) < MAX_RECORDING_FRAMES:
             self._recording.append(sample)
+            self._last_active_sample_at = timestamp
 
     def start(self, side: str, face_id: int, timestamp: float) -> bool:
         """Start once, retaining up to one second observed before detection."""
-        if self.is_recording or side not in self._buffers:
+        if (
+            self.is_recording
+            or side not in self._buffers
+            or face_id is None
+            or face_id != self._owner_face_id
+        ):
             return False
         self._active_side = side
         self._active_face_id = face_id
         self._detected_at = timestamp
         self._recording = list(self._buffers[side])[-MAX_RECORDING_FRAMES:]
+        self._last_active_sample_at = timestamp
+        return True
+
+    def cancel_if_tracking_lost(
+        self,
+        timestamp: float,
+        grace: float = TRACKING_GAP_GRACE_SECONDS,
+    ) -> bool:
+        """Cancel an active recording after a sustained landmark dropout."""
+        if not self.is_recording or self._last_active_sample_at is None:
+            return False
+        if timestamp - self._last_active_sample_at <= grace:
+            return False
+        self.cancel()
         return True
 
     def finish_if_ready(self, timestamp: float) -> tuple[int, np.ndarray] | None:
@@ -143,6 +184,7 @@ class WaveLandmarkRecorder:
         self._active_side = None
         self._active_face_id = None
         self._recording = []
+        self._last_active_sample_at = None
 
 
 def scale_landmarks(sequence_row: np.ndarray, width: int, height: int, padding: int = 35):
