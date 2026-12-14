@@ -1,6 +1,7 @@
 """Non-camera tests for wave landmark recording and replay rendering."""
 
 import sys
+import types
 import unittest
 from pathlib import Path
 
@@ -12,6 +13,16 @@ if str(REPOSITORY_ROOT) not in sys.path:
     sys.path.insert(0, str(REPOSITORY_ROOT))
 
 from gestures.gesture_detection import ArmPoints, WaveDetector  # noqa: E402
+from gestures.hand_replay import (  # noqa: E402
+    HAND_COLUMNS,
+    HandLandmarkRecorder,
+    HandReplay,
+    deserialize_hand_sequence,
+    hand_display_points,
+    render_hand_frame,
+    serialize_hand_sequence,
+)
+from gestures.thumbs_up import DetectedHand  # noqa: E402
 from gestures.gesture_replay import (  # noqa: E402
     LANDMARK_COLUMNS,
     MAX_RECORDING_FRAMES,
@@ -196,6 +207,56 @@ class GestureReplayTests(unittest.TestCase):
         self.assertEqual(frame.shape, (100, 200, 3))
         self.assertEqual(frame.dtype, np.uint8)
         self.assertGreater(int(frame.max()), 28)
+
+    def test_hand_recording_round_trip_and_frame_generation(self):
+        hand_points = [
+            types.SimpleNamespace(x=0.25 + index * 0.01, y=0.30 + index * 0.01)
+            for index in range(21)
+        ]
+        recorder = HandLandmarkRecorder()
+        recorder.set_owner(42)
+        hand = DetectedHand("right", hand_points)
+        for timestamp in (0.0, 0.1, 0.2, 0.3):
+            recorder.observe([hand], timestamp)
+        self.assertTrue(recorder.start("right", 42, 0.3))
+        recorder.observe([hand], 0.4)
+        completed = recorder.finish_if_ready(0.61)
+        self.assertIsNotNone(completed)
+        face_id, sequence = completed
+        self.assertEqual(face_id, 42)
+        self.assertEqual(sequence.shape[1], HAND_COLUMNS)
+        restored = deserialize_hand_sequence(serialize_hand_sequence(sequence))
+        np.testing.assert_array_equal(restored, sequence)
+        frame = render_hand_frame(restored, 0, "Test Person", height=160, width=200)
+        self.assertEqual(frame.shape, (160, 200, 3))
+        self.assertGreater(int(frame.max()), 28)
+
+    def test_malformed_hand_replay_data_is_unavailable(self):
+        self.assertIsNone(deserialize_hand_sequence(None))
+        self.assertIsNone(deserialize_hand_sequence(b"not a numpy sequence"))
+        replay = HandReplay()
+        self.assertFalse(replay.start_once((1, "now"), b"bad", "Person", 0.0))
+        self.assertIsNone(replay.frame(0.1, 160))
+
+    def test_hand_display_is_centered_and_does_not_mutate_storage(self):
+        first = np.zeros(HAND_COLUMNS, dtype=np.float32)
+        second = np.zeros(HAND_COLUMNS, dtype=np.float32)
+        first[1] = second[1] = 1.0
+        for index in range(21):
+            first[2 + index * 2] = 0.30 + index * 0.005
+            first[3 + index * 2] = 0.35 + index * 0.01
+            second[2 + index * 2] = first[2 + index * 2] + 0.02
+            second[3 + index * 2] = first[3 + index * 2] + 0.01
+        second[0] = 0.1
+        sequence = np.stack((first, second))
+        original = sequence.copy()
+        points = hand_display_points(sequence, sequence[0], 240, 300)
+        xs, ys = zip(*points)
+        self.assertGreaterEqual(min(xs), 24)
+        self.assertLessEqual(max(xs), 216)
+        self.assertGreaterEqual(min(ys), 68)
+        self.assertLessEqual(max(ys), 276)
+        np.testing.assert_array_equal(sequence, original)
 
 if __name__ == "__main__":
     unittest.main()
