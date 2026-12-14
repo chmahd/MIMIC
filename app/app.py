@@ -1,4 +1,4 @@
-"""Run face recognition and wave persistence from one webcam stream."""
+"""Run face recognition and gesture detection from one webcam stream."""
 
 import sqlite3
 import sys
@@ -17,6 +17,7 @@ if str(REPOSITORY_ROOT) not in sys.path:
 
 from database.database_manager import (  # noqa: E402
     add_gesture,
+    get_gesture_for_face,
     get_gestures_for_face,
     initialize_database,
 )
@@ -38,8 +39,17 @@ from gestures.gesture_detection import (  # noqa: E402
 from gestures.gesture_replay import (  # noqa: E402
     WaveLandmarkRecorder,
     WaveReplay,
-    render_unavailable_frame,
     serialize_landmark_sequence,
+)
+from gestures.hand_replay import (  # noqa: E402
+    HandLandmarkRecorder,
+    HandReplay,
+    serialize_hand_sequence,
+)
+from gestures.thumbs_up import (  # noqa: E402
+    ThumbsUpDetector,
+    create_hand_landmarker,
+    hands_from_result,
 )
 from personality.character_renderer import CharacterRenderer, compose_display  # noqa: E402
 from personality.emotion_engine import EmotionEngine  # noqa: E402
@@ -51,9 +61,14 @@ from tracking.pose_tracking import (  # noqa: E402
     open_default_camera,
 )
 from voice.voice_controller import VoiceController  # noqa: E402
+from app.replay_selection import (  # noqa: E402
+    ReplaySelection,
+    activate_saved_replay,
+    request_replay,
+)
 
 
-WINDOW_NAME = "MIMIC Face + Wave"
+WINDOW_NAME = "MIMIC Face + Gestures"
 
 
 def draw_integration_status(
@@ -82,15 +97,22 @@ def main() -> int:
         registered_faces = load_registered_face_records()
         face_detector, face_recognizer = load_face_models()
 
-        with create_pose_landmarker() as pose_landmarker:
+        with (
+            create_pose_landmarker() as pose_landmarker,
+            create_hand_landmarker() as hand_landmarker,
+        ):
             camera = open_default_camera()
             if not camera.isOpened():
                 raise RuntimeError("Could not open the default webcam.")
 
             smoother = LandmarkSmoother()
             wave_detector = WaveDetector()
+            thumbs_detector = ThumbsUpDetector()
             recorder = WaveLandmarkRecorder()
+            hand_recorder = HandLandmarkRecorder()
             replay = WaveReplay()
+            hand_replay = HandReplay()
+            replay_selection = ReplaySelection()
             emotion_engine = EmotionEngine()
             character_renderer = CharacterRenderer()
             story_mode = StoryMode(
@@ -111,9 +133,10 @@ def main() -> int:
             started_at = time.monotonic()
             last_pose_timestamp = -1
             detected_until = 0.0
+            detected_gesture = None
             save_status = "Recording: None"
             save_status_until = 0.0
-            print("Integrated face + wave detection started. Say 'tell me a story' or press S; Q or ESC closes.")
+            print("Integrated wave + thumbs-up detection started. Say 'tell me a story' or press S; Q or ESC closes.")
 
             while True:
                 success, frame = camera.read()
@@ -176,28 +199,55 @@ def main() -> int:
                         saved_gestures = []
                         saved_gesture_status = "Saved Gesture: Database unavailable"
                         replay.clear()
+                        hand_replay.clear()
+                        replay_selection.reset()
                     if replay_identity != sole_match[0]:
                         replay.clear()
+                        hand_replay.clear()
+                        replay_selection.reset()
                         replay_identity = sole_match[0]
+                        default_row = next(
+                            (
+                                row for gesture_name in ("wave", "thumbs_up")
+                                for row in saved_gestures
+                                if row["gesture_name"].lower() == gesture_name
+                                and row["gesture_data"]
+                            ),
+                            None,
+                        )
+                        if default_row is not None:
+                            default_name = default_row["gesture_name"].lower()
+                            replay_selection.request(default_name)
+                            replay_selection.activate_saved(default_name)
                 elif len(faces) > 1:
                     recognition_status = "Multiple faces - ownership ambiguous"
                     saved_gesture_status = "Saved Gesture: Not retrieved"
                     replay.clear()
+                    hand_replay.clear()
+                    replay_selection.reset()
                     replay_identity = None
                 elif faces.size:
                     recognition_status = "Unknown face"
                     saved_gesture_status = "Saved Gesture: Not retrieved"
                     replay.clear()
+                    hand_replay.clear()
+                    replay_selection.reset()
                     replay_identity = None
                 else:
                     recognition_status = "No face detected"
                     saved_gesture_status = "Saved Gesture: Not retrieved"
                     replay.clear()
+                    hand_replay.clear()
+                    replay_selection.reset()
                     replay_identity = None
 
                 owner_id = sole_match[0] if sole_match else None
                 emotion_engine.set_user_present(sole_match is not None, now)
                 if recorder.set_owner(owner_id):
+                    save_status = "Recording cancelled - face ownership changed"
+                    save_status_until = now + DETECTION_MESSAGE_SECONDS
+                if hand_recorder.set_owner(owner_id):
+                    replay_selection.fail("thumbs_up")
                     save_status = "Recording cancelled - face ownership changed"
                     save_status_until = now + DETECTION_MESSAGE_SECONDS
 
@@ -208,6 +258,15 @@ def main() -> int:
                 )
                 last_pose_timestamp = pose_timestamp
                 pose = pose_landmarker.detect_for_video(image, pose_timestamp)
+                hand_result = hand_landmarker.detect_for_video(image, pose_timestamp)
+                detected_hands = hands_from_result(hand_result)
+                hand_recorder.observe(detected_hands, now)
+                thumbs_side = thumbs_detector.update(
+                    detected_hands, now
+                )
+                suppressed_wave_sides = (
+                    thumbs_detector.confirming_sides | thumbs_detector.released_sides
+                )
                 wave_detected = False
                 arms = {"left": None, "right": None}
                 wrists = {"left": None, "right": None}
@@ -225,6 +284,9 @@ def main() -> int:
                     detected_side = None
                     for side in ("left", "right"):
                         recorder.observe(side, arms[side], now)
+                        if side in suppressed_wave_sides:
+                            wave_detector.reset_arm(side)
+                            continue
                         if wave_detector.update(side, wrists[side], now):
                             detected_side = side
                             wave_detected = True
@@ -233,20 +295,51 @@ def main() -> int:
                 else:
                     smoother.reset()
                     for side in ("left", "right"):
-                        wave_detector.update(side, None, now)
+                        if side in suppressed_wave_sides:
+                            wave_detector.reset_arm(side)
+                        else:
+                            wave_detector.update(side, None, now)
+
+                if thumbs_side is not None and wave_detected:
+                    wave_detector.reset_arm(detected_side)
+                    wave_detected = False
 
                 if recorder.cancel_if_tracking_lost(now):
                     save_status = "Recording cancelled - pose landmarks lost"
                     save_status_until = now + DETECTION_MESSAGE_SECONDS
 
-                if wave_detected:
-                    emotion_engine.gesture_detected("wave", now)
+                if thumbs_side is not None:
+                    emotion_engine.gesture_detected("thumbs_up", now)
+                    detected_gesture = "thumbs_up"
                     detected_until = now + DETECTION_MESSAGE_SECONDS
                     if sole_match:
                         face_id, name = sole_match
+                        request_replay(
+                            replay_selection, "thumbs_up", replay, hand_replay
+                        )
+                        if hand_recorder.start(thumbs_side, face_id, now):
+                            save_status = f"Recording: thumbs up for {name}"
+                        else:
+                            replay_selection.fail("thumbs_up")
+                            save_status = "Thumbs up not saved - recording unavailable"
+                    else:
+                        save_status = (
+                            "Thumbs up not saved - one recognized face required"
+                        )
+                    save_status_until = now + DETECTION_MESSAGE_SECONDS
+                elif wave_detected:
+                    emotion_engine.gesture_detected("wave", now)
+                    detected_gesture = "wave"
+                    detected_until = now + DETECTION_MESSAGE_SECONDS
+                    if sole_match:
+                        face_id, name = sole_match
+                        request_replay(
+                            replay_selection, "wave", replay, hand_replay
+                        )
                         if recorder.start(detected_side, face_id, now):
                             save_status = f"Recording: wave for {name}"
                         else:
+                            replay_selection.fail("wave")
                             save_status = f"Wave recording already active for {name}"
                     else:
                         save_status = "Wave not saved - one recognized face required"
@@ -259,6 +352,9 @@ def main() -> int:
                         add_gesture(
                             face_id, "wave", serialize_landmark_sequence(sequence)
                         )
+                        activate_saved_replay(
+                            replay_selection, "wave", replay, hand_replay
+                        )
                         recorded_name = next(
                             (name for known_id, name in matches if known_id == face_id),
                             "recognized person",
@@ -267,11 +363,38 @@ def main() -> int:
                             f"Saved {len(sequence)} wave landmarks for {recorded_name}"
                         )
                     except (sqlite3.Error, LookupError, ValueError, OSError):
+                        replay_selection.fail("wave")
                         save_status = "Wave not saved - database write failed"
                     save_status_until = now + DETECTION_MESSAGE_SECONDS
 
+                hand_completed = hand_recorder.finish_if_ready(now)
+                if hand_completed is not None:
+                    face_id, sequence = hand_completed
+                    try:
+                        add_gesture(
+                            face_id,
+                            "thumbs_up",
+                            serialize_hand_sequence(sequence),
+                        )
+                        activate_saved_replay(
+                            replay_selection, "thumbs_up", replay, hand_replay
+                        )
+                        recorded_name = next(
+                            (name for known_id, name in matches if known_id == face_id),
+                            "recognized person",
+                        )
+                        save_status = (
+                            f"Saved {len(sequence)} thumbs-up landmarks "
+                            f"for {recorded_name}"
+                        )
+                    except (sqlite3.Error, LookupError, ValueError, OSError):
+                        replay_selection.fail("thumbs_up")
+                        save_status = "Thumbs up not saved - database write failed"
+                    save_status_until = now + DETECTION_MESSAGE_SECONDS
+
                 gesture_status = (
-                    "Current Gesture: WAVE DETECTED"
+                    "Current Gesture: "
+                    f"{detected_gesture.replace('_', ' ').upper()} DETECTED"
                     if now < detected_until
                     else "Current Gesture: None"
                 )
@@ -283,26 +406,38 @@ def main() -> int:
                     save_status if now < save_status_until else "Recording: None",
                 )
                 replay_frame = None
-                if sole_match:
-                    wave_row = next(
-                        (
-                            row for row in saved_gestures
-                            if row["gesture_name"].lower() == "wave"
-                        ),
-                        None,
+                if sole_match and replay_selection.active_gesture is not None:
+                    gesture_row = get_gesture_for_face(
+                        sole_match[0], replay_selection.active_gesture
                     )
-                    if wave_row is not None:
-                        replay.start_once(
-                            (wave_row["id"], wave_row["created_at"]),
-                            wave_row["gesture_data"],
-                            sole_match[1],
-                            now,
+                    if (
+                        gesture_row is not None
+                        and gesture_row["gesture_data"]
+                        and replay_selection.allows_rendering(
+                            gesture_row["gesture_name"]
                         )
-                        replay_frame = replay.frame(now, frame.shape[0])
-                        if replay_frame is None:
-                            replay_frame = render_unavailable_frame(
-                                sole_match[1], frame.shape[0]
-                            )
+                    ):
+                        token = (gesture_row["id"], gesture_row["created_at"])
+                        if replay_selection.uses_hand_renderer:
+                            if hand_replay.start_once(
+                                token,
+                                gesture_row["gesture_data"],
+                                sole_match[1],
+                                now,
+                            ):
+                                replay_frame = hand_replay.frame(now, frame.shape[0])
+                            else:
+                                replay_selection.fail("thumbs_up")
+                        else:
+                            if replay.start_once(
+                                token,
+                                gesture_row["gesture_data"],
+                                sole_match[1],
+                                now,
+                            ):
+                                replay_frame = replay.frame(now, frame.shape[0])
+                            else:
+                                replay_selection.fail("wave")
                 emotion = emotion_engine.update(now)
                 character_frame = character_renderer.render(
                     emotion,
@@ -317,7 +452,11 @@ def main() -> int:
                     frame,
                     character_frame,
                     replay_frame,
-                    replay_gesture="wave" if replay_frame is not None else None,
+                    replay_status=replay_selection.status,
+                    replay_gesture=(
+                        replay_selection.active_gesture
+                        or replay_selection.desired_gesture
+                    ),
                     voice_status=voice_controller.status.value,
                     voice_message=voice_controller.visible_message(now),
                 )

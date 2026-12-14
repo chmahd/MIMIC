@@ -196,3 +196,18 @@ def get_gestures_for_face(face_id: int) -> list[sqlite3.Row]:
             (face_id,),
         )
         return cursor.fetchall()
+
+
+def get_gesture_for_face(face_id: int, gesture_name: str):
+    """Return the newest named gesture for a face, or None."""
+    with get_connection() as connection:
+        return connection.execute(
+            """
+            SELECT id, face_id, gesture_name, gesture_data, created_at
+            FROM gestures
+            WHERE face_id = ? AND gesture_name = ? COLLATE NOCASE
+            ORDER BY id DESC
+            LIMIT 1
+            """,
+            (face_id, gesture_name.strip()),
+        ).fetchone()
