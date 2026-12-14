@@ -2,6 +2,7 @@
 
 import sqlite3
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -39,12 +40,16 @@ from gestures.gesture_replay import (  # noqa: E402
     render_unavailable_frame,
     serialize_landmark_sequence,
 )
+from personality.character_renderer import CharacterRenderer, compose_display  # noqa: E402
+from personality.emotion_engine import EmotionEngine  # noqa: E402
+from stories.story_mode import StoryMode  # noqa: E402
 from tracking.pose_tracking import (  # noqa: E402
     LandmarkSmoother,
     create_pose_landmarker,
     landmark_is_reliable,
     open_default_camera,
 )
+from voice.voice_controller import VoiceController  # noqa: E402
 
 
 WINDOW_NAME = "MIMIC Face + Wave"
@@ -70,6 +75,7 @@ def draw_integration_status(
 
 def main() -> int:
     camera = None
+    voice_controller = None
     try:
         initialize_database()
         registered_faces = load_registered_face_records()
@@ -84,13 +90,29 @@ def main() -> int:
             wave_detector = WaveDetector()
             recorder = WaveLandmarkRecorder()
             replay = WaveReplay()
+            emotion_engine = EmotionEngine()
+            character_renderer = CharacterRenderer()
+            story_mode = StoryMode(
+                on_gesture_cue=lambda gesture, _index: emotion_engine.gesture_detected(gesture),
+                on_emotion_cue=lambda emotion, _index: emotion_engine.story_emotion_changed(emotion),
+            )
+            story_requested = threading.Event()
+
+            def handle_voice_intent(intent) -> None:
+                emotion_engine.voice_intent_received(intent.name)
+                if intent.name == "STORY_REQUEST":
+                    story_requested.set()
+
+            voice_controller = VoiceController(on_intent=handle_voice_intent)
+            if not voice_controller.start():
+                print(f"Voice disabled: {voice_controller.error}", file=sys.stderr)
             replay_identity = None
             started_at = time.monotonic()
             last_pose_timestamp = -1
             detected_until = 0.0
             save_status = "Recording: None"
             save_status_until = 0.0
-            print("Integrated face + wave detection started. Press Q or ESC to close.")
+            print("Integrated face + wave detection started. Say 'tell me a story' or press S; Q or ESC closes.")
 
             while True:
                 success, frame = camera.read()
@@ -98,6 +120,30 @@ def main() -> int:
                     raise RuntimeError("Could not read a frame from the webcam.")
                 now = time.monotonic()
                 analysis_frame = frame.copy()
+
+                if story_requested.is_set() and not story_mode.active:
+                    story_requested.clear()
+                    replay.clear()
+                    story_mode.start(voice_controller)
+
+                if story_mode.active:
+                    emotion = emotion_engine.update(now)
+                    character_frame = character_renderer.render(
+                        emotion,
+                        width=480,
+                        height=max(frame.shape[0], 480),
+                        reaction=emotion_engine.active_reaction,
+                        progress=emotion_engine.reaction_progress(now),
+                        speaking=voice_controller.is_speaking,
+                        speaking_phase=now * 3.5,
+                    )
+                    cv2.imshow(WINDOW_NAME, story_mode.render(frame, character_frame))
+                    key = cv2.waitKeyEx(1)
+                    if key != -1:
+                        if key & 0xFF in (ord("q"), ord("Q")):
+                            return 0
+                        story_mode.handle_key(key)
+                    continue
 
                 faces = detect_faces(analysis_frame, face_detector)
                 matches = []
@@ -149,6 +195,7 @@ def main() -> int:
                     replay_identity = None
 
                 owner_id = sole_match[0] if sole_match else None
+                emotion_engine.set_user_present(sole_match is not None, now)
                 if recorder.set_owner(owner_id):
                     save_status = "Recording cancelled - face ownership changed"
                     save_status_until = now + DETECTION_MESSAGE_SECONDS
@@ -189,6 +236,7 @@ def main() -> int:
                     save_status_until = now + DETECTION_MESSAGE_SECONDS
 
                 if wave_detected:
+                    emotion_engine.gesture_detected("wave", now)
                     detected_until = now + DETECTION_MESSAGE_SECONDS
                     if sole_match:
                         face_id, name = sole_match
@@ -230,7 +278,7 @@ def main() -> int:
                     gesture_status,
                     save_status if now < save_status_until else "Recording: None",
                 )
-                display_frame = frame
+                replay_frame = None
                 if sole_match:
                     wave_row = next(
                         (
@@ -251,9 +299,30 @@ def main() -> int:
                             replay_frame = render_unavailable_frame(
                                 sole_match[1], frame.shape[0]
                             )
-                        display_frame = np.hstack((frame, replay_frame))
+                emotion = emotion_engine.update(now)
+                character_frame = character_renderer.render(
+                    emotion,
+                    width=400,
+                    height=frame.shape[0],
+                    reaction=emotion_engine.active_reaction,
+                    progress=emotion_engine.reaction_progress(now),
+                    speaking=voice_controller.is_speaking,
+                    speaking_phase=now * 3.5,
+                )
+                display_frame = compose_display(
+                    frame,
+                    character_frame,
+                    replay_frame,
+                    replay_gesture="wave" if replay_frame is not None else None,
+                    voice_status=voice_controller.status.value,
+                    voice_message=voice_controller.visible_message(now),
+                )
                 cv2.imshow(WINDOW_NAME, display_frame)
-                if cv2.waitKey(1) & 0xFF in (ord("q"), ord("Q"), 27):
+                key = cv2.waitKeyEx(1)
+                if key & 0xFF in (ord("s"), ord("S")):
+                    replay.clear()
+                    story_mode.start(voice_controller)
+                elif key & 0xFF in (ord("q"), ord("Q"), 27):
                     return 0
     except (sqlite3.Error, FileNotFoundError, LookupError, OSError, RuntimeError, cv2.error) as error:
         print(f"Error: Integrated flow failed: {error}", file=sys.stderr)
@@ -261,6 +330,10 @@ def main() -> int:
     except KeyboardInterrupt:
         return 0
     finally:
+        if "story_mode" in locals():
+            story_mode.close()
+        if voice_controller is not None:
+            voice_controller.stop()
         if camera is not None:
             camera.release()
         cv2.destroyAllWindows()
