@@ -60,6 +60,14 @@ class ReplaySelectionTests(unittest.TestCase):
         self.assertTrue(selection.allows_rendering("THUMBS_UP"))
         self.assertFalse(selection.allows_rendering("wave"))
 
+    def test_clap_uses_two_arm_renderer(self):
+        selection = ReplaySelection()
+        selection.request("clap")
+        selection.activate_saved("clap")
+        self.assertFalse(selection.uses_hand_renderer)
+        self.assertTrue(selection.allows_rendering("CLAP"))
+        self.assertFalse(selection.allows_rendering("wave"))
+
     def test_older_save_cannot_replace_newer_request(self):
         selection = ReplaySelection()
         selection.request("wave")
@@ -74,7 +82,7 @@ class ReplaySelectionTests(unittest.TestCase):
         self.assertEqual(selection.status, "failed")
         self.assertIsNone(selection.active_gesture)
 
-    def test_same_face_stores_wave_and_thumbs_up_separately(self):
+    def test_same_face_stores_wave_thumbs_up_and_clap_separately(self):
         with tempfile.TemporaryDirectory() as temporary:
             database_path = Path(temporary) / "mimic-test.db"
             with patch.object(database_manager, "DATABASE_PATH", database_path):
@@ -84,14 +92,20 @@ class ReplaySelectionTests(unittest.TestCase):
                 database_manager.add_gesture(
                     face_id, "thumbs_up", b"thumbs-data"
                 )
+                database_manager.add_gesture(face_id, "clap", b"clap-data")
                 wave = database_manager.get_gesture_for_face(face_id, "WAVE")
                 thumbs = database_manager.get_gesture_for_face(
                     face_id, "thumbs_up"
                 )
+                clap = database_manager.get_gesture_for_face(face_id, "clap")
                 rows = database_manager.get_gestures_for_face(face_id)
         self.assertEqual(wave["gesture_data"], b"wave-data")
         self.assertEqual(thumbs["gesture_data"], b"thumbs-data")
-        self.assertEqual({row["gesture_name"] for row in rows}, {"wave", "thumbs_up"})
+        self.assertEqual(clap["gesture_data"], b"clap-data")
+        self.assertEqual(
+            {row["gesture_name"] for row in rows},
+            {"wave", "thumbs_up", "clap"},
+        )
 
 
 if __name__ == "__main__":

@@ -12,7 +12,7 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 if str(REPOSITORY_ROOT) not in sys.path:
     sys.path.insert(0, str(REPOSITORY_ROOT))
 
-from gestures.gesture_detection import ArmPoints, WaveDetector  # noqa: E402
+from gestures.gesture_detection import ArmPoints, ClapDetector, WaveDetector  # noqa: E402
 from gestures.hand_replay import (  # noqa: E402
     HAND_COLUMNS,
     HandLandmarkRecorder,
@@ -29,6 +29,7 @@ from gestures.gesture_replay import (  # noqa: E402
     WaveLandmarkRecorder,
     WaveReplay,
     deserialize_landmark_sequence,
+    group_replay_frames,
     render_replay_frame,
     scale_landmarks,
     serialize_landmark_sequence,
@@ -137,6 +138,40 @@ class GestureReplayTests(unittest.TestCase):
         self.assertTrue(recorder.is_recording)
         self.assertTrue(recorder.cancel_if_tracking_lost(0.66))
         self.assertFalse(recorder.is_recording)
+
+    def test_clap_records_both_arms_and_replays_together(self):
+        detector = ClapDetector()
+        recorder = WaveLandmarkRecorder()
+        recorder.set_owner(42)
+        for timestamp, distance in (
+            (0.0, 0.30), (0.2, 0.21), (0.4, 0.10), (0.6, 0.30)
+        ):
+            left = points(-0.10 - distance / 2)
+            right = points(-0.10 + distance / 2)
+            recorder.observe("left", left, timestamp)
+            recorder.observe("right", right, timestamp)
+            if detector.update(left.wrist, right.wrist, timestamp):
+                self.assertTrue(
+                    recorder.start(("left", "right"), 42, timestamp)
+                )
+        completed = recorder.finish_if_ready(1.11)
+        self.assertIsNotNone(completed)
+        _, sequence = completed
+        self.assertEqual(set(sequence[:, 1]), {0.0, 1.0})
+        frames = group_replay_frames(sequence)
+        self.assertTrue(any(len(frame) == 2 for frame in frames))
+        frame = render_replay_frame(
+            sequence, 0, "Test Person", height=160, width=200,
+            gesture_name="clap",
+        )
+        self.assertEqual(frame.shape, (160, 200, 3))
+
+    def test_malformed_clap_replay_is_unavailable(self):
+        replay = WaveReplay()
+        self.assertFalse(
+            replay.start_once((9, "bad"), b"bad", "Person", 0.0, "clap")
+        )
+        self.assertIsNone(replay.frame(0.1, 160))
 
     def test_recording_cancels_and_clears_preroll_when_owner_changes(self):
         recorder = WaveLandmarkRecorder()

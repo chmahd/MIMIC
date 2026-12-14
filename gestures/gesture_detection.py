@@ -453,6 +453,26 @@ class ClapDetector:
         if distance < self.far_distance:
             return False
 
+        if (
+            self._initial_left_wrist is not None
+            and self._initial_right_wrist is not None
+        ):
+            initial_axis = (
+                self._initial_right_wrist[0] - self._initial_left_wrist[0],
+                self._initial_right_wrist[1] - self._initial_left_wrist[1],
+            )
+            current_axis = (
+                right_wrist[0] - left_wrist[0],
+                right_wrist[1] - left_wrist[1],
+            )
+            if (
+                initial_axis[0] * current_axis[0]
+                + initial_axis[1] * current_axis[1]
+                <= 0.0
+            ):
+                self.reset("hands crossed before separation", timestamp)
+                return False
+
         within_cooldown = timestamp - self._last_detection < self.cooldown
         elapsed = timestamp - self._started_at if self._started_at is not None else 0.0
         minimum = self._minimum_distance
