@@ -14,6 +14,7 @@ MIMIC is a Final Year Project (FYP) focused on computer vision. It identifies a 
 - Saved gesture retrieval and landmark replay
 - Safety handling for unknown and multiple faces
 - Automated non-camera tests for core behavior
+- Built-in offline Story Mode with three stories for ages 3–5
 
 ## How It Works
 
@@ -79,6 +80,9 @@ MIMIC/
 |-- gestures/
 |   |-- gesture_detection.py      # WaveDetector and standalone wave preview
 |   `-- gesture_replay.py         # Recording, serialization, and replay rendering
+|-- stories/
+|   `-- story_mode.py             # Automatic local stories and visual story gestures
+|-- voice/                        # Offline recognition, intents, and speech output
 |-- database/
 |   |-- init_db.py                # Creates the SQLite schema
 |   `-- database_manager.py       # Face and gesture persistence helpers
@@ -165,6 +169,12 @@ python app\app.py
 
 Press `Q` or `Esc` in a preview window to close it safely.
 
+## Story Mode
+
+Story Mode is designed for children aged 3–5 and includes three fixed stories stored locally. After waking MIMIC, say `tell me a story`, `tell a story`, `story time`, or `can you tell me a story`. MIMIC automatically chooses a story, narrates it in a friendly offline voice, says “The end! I hope you liked my story!”, and returns to normal interaction. No page selection or manual reading control is required.
+
+During narration, the live camera remains visible on the left while the large 2D MIMIC character tells the story on the right. MIMIC changes between simple happy, curious, and excited expressions, speaks with an animated mouth, and performs its own wave animation at annotated moments. A small area beneath the character shows only the current short subtitle; normal recording status and saved-gesture replay are hidden. Press `B` or `Esc` to stop safely; `S` remains a developer fallback. Recognition uses local Faster Whisper and narration uses local `pyttsx3`, so no cloud service or API is required. Future versions may include more stories and personalized stories.
+
 ## Usage
 
 ```powershell
@@ -193,12 +203,13 @@ python tests\database_test.py
 python tests\face_recognition_test.py
 python tests\gesture_detection_test.py
 python tests\gesture_replay_test.py
+python tests\story_mode_test.py
 ```
 
 Syntax compilation:
 
 ```powershell
-python -m compileall -q app database face gestures tracking tests
+python -m compileall -q app database face gestures stories tracking voice tests
 ```
 
 ## Runtime Safety / Edge Cases
