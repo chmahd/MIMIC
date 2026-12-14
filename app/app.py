@@ -33,6 +33,7 @@ from gestures.gesture_detection import (  # noqa: E402
     WaveDetector,
     draw_arm,
     reliable_arm_points,
+    reliable_wrist_point,
 )
 from gestures.gesture_replay import (  # noqa: E402
     WaveLandmarkRecorder,
@@ -209,6 +210,7 @@ def main() -> int:
                 pose = pose_landmarker.detect_for_video(image, pose_timestamp)
                 wave_detected = False
                 arms = {"left": None, "right": None}
+                wrists = {"left": None, "right": None}
                 if pose.pose_landmarks:
                     landmarks = pose.pose_landmarks[0]
                     reliable = {
@@ -218,10 +220,12 @@ def main() -> int:
                     smoothed = smoother.update(landmarks, reliable)
                     arms["left"] = reliable_arm_points(landmarks, smoothed, LEFT_ARM)
                     arms["right"] = reliable_arm_points(landmarks, smoothed, RIGHT_ARM)
+                    wrists["left"] = reliable_wrist_point(landmarks, smoothed, LEFT_ARM)
+                    wrists["right"] = reliable_wrist_point(landmarks, smoothed, RIGHT_ARM)
                     detected_side = None
                     for side in ("left", "right"):
                         recorder.observe(side, arms[side], now)
-                        if wave_detector.update(side, arms[side], now):
+                        if wave_detector.update(side, wrists[side], now):
                             detected_side = side
                             wave_detected = True
                     draw_arm(frame, arms["left"], (0, 255, 0))

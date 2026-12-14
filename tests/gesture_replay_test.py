@@ -108,6 +108,25 @@ class GestureReplayTests(unittest.TestCase):
         self.assertIsNotNone(restored)
         self.assertGreater(len(restored), 1)
 
+    def test_wrist_only_detection_safely_handles_missing_full_arm_recording(self):
+        detector = WaveDetector()
+        recorder = WaveLandmarkRecorder()
+        recorder.set_owner(42)
+        recorder.observe("left", points(), 0.0)
+
+        detected = False
+        for index, wrist_x in enumerate((0.40, 0.46, 0.40, 0.46), start=1):
+            timestamp = index * 0.10
+            recorder.observe("left", None, timestamp)
+            if detector.update("left", (wrist_x, 0.85), timestamp):
+                detected = True
+                self.assertTrue(recorder.start("left", 42, timestamp))
+
+        self.assertTrue(detected)
+        self.assertTrue(recorder.is_recording)
+        self.assertTrue(recorder.cancel_if_tracking_lost(0.66))
+        self.assertFalse(recorder.is_recording)
+
     def test_recording_cancels_and_clears_preroll_when_owner_changes(self):
         recorder = WaveLandmarkRecorder()
         recorder.set_owner(42)
@@ -177,7 +196,6 @@ class GestureReplayTests(unittest.TestCase):
         self.assertEqual(frame.shape, (100, 200, 3))
         self.assertEqual(frame.dtype, np.uint8)
         self.assertGreater(int(frame.max()), 28)
-
 
 if __name__ == "__main__":
     unittest.main()
