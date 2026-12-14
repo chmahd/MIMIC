@@ -1,4 +1,4 @@
-"""Select between saved wave and thumbs-up replay renderers."""
+"""Select among saved wave, thumbs-up, and clap replay renderers."""
 
 
 class ReplaySelection:
@@ -13,7 +13,7 @@ class ReplaySelection:
         self.status = "idle"
 
     def request(self, gesture_name: str) -> None:
-        if gesture_name not in ("wave", "thumbs_up"):
+        if gesture_name not in ("wave", "thumbs_up", "clap"):
             raise ValueError(f"Unsupported replay gesture: {gesture_name}")
         self.desired_gesture = gesture_name
         self.active_gesture = None
