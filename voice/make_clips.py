@@ -28,7 +28,7 @@ from stories.story_mode import STORIES  # noqa: E402
 from voice.line_catalogue import all_lines  # noqa: E402
 from voice.recorded_speech import CLIPS_DIRECTORY, clip_name  # noqa: E402
 
-DEFAULT_VOICE = "af_heart"
+DEFAULT_VOICE = "af_bella"
 SENTENCE_GAP_SECONDS = 0.28
 # Mood -> speaking speed and pitch change in semitones.
 MOODS = {
