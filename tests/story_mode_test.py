@@ -23,7 +23,7 @@ from stories.story_mode import (  # noqa: E402
     STORIES,
     StoryMode,
     StorySelector,
-    draw_story_button,
+    draw_home_buttons,
     get_story,
     point_in_rect,
 )
@@ -188,7 +188,7 @@ class StoryModeTests(unittest.TestCase):
         left, top, right, bottom = mode.stop_button
         self.assertTrue(mode.handle_click((left + right) // 2, (top + bottom) // 2))
         self.assertFalse(mode.active)
-        rect = draw_story_button(np.zeros((480, 640, 3), np.uint8))
+        rect = draw_home_buttons(np.zeros((480, 640, 3), np.uint8))["story"]
         self.assertTrue(point_in_rect(rect[0], rect[1], rect))
         self.assertFalse(point_in_rect(rect[2], rect[3], rect))
         self.assertFalse(point_in_rect(1, 1, None))

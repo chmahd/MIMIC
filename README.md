@@ -83,6 +83,7 @@ MIMIC/
 |-- stories/
 |   |-- story_mode.py             # Automatic local stories, buttons, and copy moments
 |   `-- copy_check.py             # Camera check for the gesture a child copies
+|-- safety/                       # Parent PIN, camera switch, play time, and deletion
 |-- voice/                        # Offline recognition, intents, and speech output
 |-- database/
 |   |-- init_db.py                # Creates the SQLite schema
@@ -181,6 +182,16 @@ Story Mode is designed for children aged 2–4. It includes three fixed stories 
 
 Stories rotate, so the same one is never told twice in a row. Recognition uses local Faster Whisper and narration uses local `pyttsx3`, so no cloud service or API is required.
 
+## Safety and Parent Controls
+
+- **STOP** is on screen whenever MIMIC can speak or play. It ends voice, story, replay, and recording at once, and never needs a PIN. `B` does the same.
+- **PARENT** (or `P`) opens the parent screen. The first use asks for a 4-digit PIN; five wrong PINs lock it for 30 seconds. A forgotten PIN is removed with `python safety\reset_pin.py`.
+- **Camera off** releases the camera, so MIMIC cannot see. Stories still work and skip the copy moment. The picture always says `CAMERA ON` or `CAMERA OFF`.
+- **Play time** can be limited from 5 to 120 minutes a day. A story in progress finishes, then MIMIC says goodbye, turns the camera off, and starts nothing new until the next day. Time counts while a face is visible or a story plays.
+- **Delete a child's data** removes the name, face numbers, and movement recordings, and overwrites them in the database file.
+
+All settings stay on this device. The PIN is stored only in protected form.
+
 ## Talking With MIMIC
 
 MIMIC only says fixed lines the team has written and checked; it does not generate free conversation. It answers greetings, `how are you`, `what's your name`, `I love you`, `let's play`, `thank you`, `bye`, and requests for a wave, clap, thumbs up, or story.
@@ -218,6 +229,7 @@ python tests\face_recognition_test.py
 python tests\gesture_detection_test.py
 python tests\gesture_replay_test.py
 python tests\story_mode_test.py
+python tests\parent_safety_test.py
 python tests\voice_replies_test.py
 ```
 
