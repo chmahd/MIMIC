@@ -20,7 +20,7 @@ TEAL_SOFT = (182, 189, 73)
 WHITE = (246, 244, 249)
 MUTED = (184, 178, 195)
 BORDER = (91, 66, 105)
-MAX_DISPLAY_HEIGHT = 720
+MAX_DISPLAY_HEIGHT = 660  # Fits a 1366x768 laptop with its title bar and taskbar
 BUBBLE_LINGER_SECONDS = 4.0
 
 # Presentation-only lifetime tracking. This follows existing voice state/message

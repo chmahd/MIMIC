@@ -2,12 +2,9 @@
 
 import os
 import re
-import tempfile
 import time
-import wave
 from abc import ABC, abstractmethod
 from collections import deque
-from pathlib import Path
 from typing import Optional
 
 
@@ -141,32 +138,28 @@ class FasterWhisperRecognizer(SpeechRecognizer):
         return b"".join(chunks)
 
     def _transcribe(self, audio: bytes) -> str:
-        temporary_path = None
-        try:
-            with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as temporary:
-                temporary_path = Path(temporary.name)
-            with wave.open(str(temporary_path), "wb") as output:
-                output.setnchannels(1)
-                output.setsampwidth(2)
-                output.setframerate(self.sample_rate)
-                output.writeframes(audio)
-            segments, _ = self._model.transcribe(
-                str(temporary_path),
-                language="en",
-                vad_filter=True,
-                vad_parameters={
-                    "min_silence_duration_ms": 350,
-                    "speech_pad_ms": 180,
-                },
-                initial_prompt=WHISPER_COMMAND_PROMPT,
-                condition_on_previous_text=False,
-                beam_size=3,
-            )
-            transcript = " ".join(segment.text.strip() for segment in segments)
-            return clean_transcript(transcript)
-        finally:
-            if temporary_path is not None:
-                temporary_path.unlink(missing_ok=True)
+        """Transcribe raw 16-bit mono samples held in memory.
+
+        No audio file is written, and faster-whisper's own file decoder is not
+        used because it fails with recent PyAV releases.
+        """
+        import numpy as np
+
+        samples = np.frombuffer(audio, dtype=np.int16).astype(np.float32) / 32768.0
+        segments, _ = self._model.transcribe(
+            samples,
+            language="en",
+            vad_filter=True,
+            vad_parameters={
+                "min_silence_duration_ms": 350,
+                "speech_pad_ms": 180,
+            },
+            initial_prompt=WHISPER_COMMAND_PROMPT,
+            condition_on_previous_text=False,
+            beam_size=3,
+        )
+        transcript = " ".join(segment.text.strip() for segment in segments)
+        return clean_transcript(transcript)
 
 
 def create_default_recognizer() -> SpeechRecognizer:
