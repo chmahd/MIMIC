@@ -1,5 +1,6 @@
 """Run face recognition and gesture detection from one webcam stream."""
 
+import queue
 import sqlite3
 import sys
 import threading
@@ -53,7 +54,12 @@ from gestures.thumbs_up import (  # noqa: E402
 )
 from personality.character_renderer import CharacterRenderer, compose_display  # noqa: E402
 from personality.emotion_engine import EmotionEngine  # noqa: E402
-from stories.story_mode import StoryMode  # noqa: E402
+from stories.copy_check import CopyGestureWatcher  # noqa: E402
+from stories.story_mode import (  # noqa: E402
+    StoryMode,
+    draw_story_button,
+    point_in_rect,
+)
 from tracking.pose_tracking import (  # noqa: E402
     LandmarkSmoother,
     create_pose_landmarker,
@@ -126,6 +132,18 @@ def main() -> int:
                 if intent.name == "STORY_REQUEST":
                     story_requested.set()
 
+            copy_watcher = CopyGestureWatcher()
+            copy_watching = False
+            story_button = None
+            clicks = queue.SimpleQueue()
+
+            def handle_mouse(event, x, y, _flags, _data) -> None:
+                if event == cv2.EVENT_LBUTTONDOWN:
+                    clicks.put((x, y))
+
+            cv2.namedWindow(WINDOW_NAME)
+            cv2.setMouseCallback(WINDOW_NAME, handle_mouse)
+
             voice_controller = VoiceController(on_intent=handle_voice_intent)
             if not voice_controller.start():
                 print(f"Voice disabled: {voice_controller.error}", file=sys.stderr)
@@ -137,7 +155,7 @@ def main() -> int:
             recording_arm_gesture = None
             save_status = "Recording: None"
             save_status_until = 0.0
-            print("Integrated wave + thumbs-up + clap detection started. Say 'tell me a story' or press S; Q or ESC closes.")
+            print("Integrated wave + thumbs-up + clap detection started. Press the STORY button or SPACE, or say 'tell me a story'; Q or ESC closes.")
 
             while True:
                 success, frame = camera.read()
@@ -146,6 +164,13 @@ def main() -> int:
                 now = time.monotonic()
                 analysis_frame = frame.copy()
 
+                while not clicks.empty():
+                    click = clicks.get()
+                    if story_mode.active:
+                        story_mode.handle_click(*click)
+                    elif point_in_rect(*click, story_button):
+                        story_requested.set()
+
                 if story_requested.is_set() and not story_mode.active:
                     story_requested.clear()
                     replay.clear()
@@ -153,6 +178,28 @@ def main() -> int:
                     story_mode.start(voice_controller)
 
                 if story_mode.active:
+                    if story_mode.awaiting_gesture is not None:
+                        if not copy_watching:
+                            copy_watcher.reset()
+                            copy_watching = True
+                        image = mp.Image(
+                            image_format=mp.ImageFormat.SRGB,
+                            data=cv2.cvtColor(analysis_frame, cv2.COLOR_BGR2RGB),
+                        )
+                        last_pose_timestamp = max(
+                            last_pose_timestamp + 1, int((now - started_at) * 1000)
+                        )
+                        pose = pose_landmarker.detect_for_video(image, last_pose_timestamp)
+                        hand_result = hand_landmarker.detect_for_video(
+                            image, last_pose_timestamp
+                        )
+                        story_mode.child_gesture(copy_watcher.update(
+                            pose.pose_landmarks[0] if pose.pose_landmarks else None,
+                            hands_from_result(hand_result),
+                            now,
+                        ))
+                    else:
+                        copy_watching = False
                     emotion = emotion_engine.update(now)
                     character_frame = character_renderer.render(
                         emotion,
@@ -486,9 +533,10 @@ def main() -> int:
                     voice_status=voice_controller.status.value,
                     voice_message=voice_controller.visible_message(now),
                 )
+                story_button = draw_story_button(display_frame)
                 cv2.imshow(WINDOW_NAME, display_frame)
                 key = cv2.waitKeyEx(1)
-                if key & 0xFF in (ord("s"), ord("S")):
+                if key & 0xFF in (ord("s"), ord("S"), ord(" ")):
                     replay.clear()
                     hand_replay.clear()
                     story_mode.start(voice_controller)

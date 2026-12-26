@@ -11,50 +11,91 @@ import cv2
 import numpy as np
 
 
+# Written for ages 2-4: short sentences, everyday words, few characters.
+# Optional section keys:
+#   gesture - MIMIC performs this gesture
+#   copy    - MIMIC then invites the child to copy it and checks with the camera
+#   pause   - quiet seconds after the line, so a child has time to answer
 STORIES = [
     {
         "id": 1,
-        "title": "The Little Star Who Got Lost",
+        "title": "The Little Lost Star",
         "sections": [
-            {"text": "High above the trees, Little Star twinkled. Twinkle, twinkle, bright!", "emotion": "excited"},
-            {"text": "Then—whoosh! A fluffy cloud rolled by. When it floated away, Little Star could not see her star family.", "emotion": "curious"},
-            {"text": "'Oh dear. I am lost,' she whispered. 'Can someone help me?'", "emotion": "curious"},
-            {"text": "Owl swooped down. Rabbit hopped over. Fox came tap, tap, tap! 'We will help,' they said.", "emotion": "happy"},
-            {"text": "Can you guess what happened next? Together they climbed a tall hill. Up, up, up they went!", "emotion": "excited"},
-            {"text": "Little Star called, 'Family, where are you?' Far away, the stars blinked three times. Blink, blink, blink!", "emotion": "curious"},
-            {"text": "'There they are!' Little Star cheered. She waved goodbye to her kind new friends.", "emotion": "happy", "gesture": "wave"},
-            {"text": "Little Star floated home to a warm, golden hug. Asking for help had led her home—and now she shone brighter than ever!", "emotion": "excited"},
+            {"text": "Look! A little star. Twinkle, twinkle!", "emotion": "excited"},
+            {"text": "Oh no. The star is lost.", "emotion": "curious"},
+            {"text": "Where is Mama Star?", "emotion": "curious", "pause": 2.5},
+            {"text": "Owl comes to help. Bunny comes too!", "emotion": "happy"},
+            {"text": "There is Mama! The star waves hello.", "emotion": "excited",
+             "gesture": "wave", "copy": "wave"},
+            {"text": "Mama gives a big hug. Good night, little star.", "emotion": "happy"},
         ],
     },
     {
         "id": 2,
-        "title": "Bunny's Big Brave Day",
+        "title": "Brave Little Bunny",
         "sections": [
-            {"text": "Bunny loved his cozy burrow, his blue cup, and his soft red blanket.", "emotion": "happy"},
-            {"text": "One sunny morning, his friends called, 'Come to the meadow picnic!' Bunny's tummy went flip, flop, flutter.", "emotion": "curious"},
-            {"text": "'I have never been there,' Bunny whispered. Mama smiled. 'Brave can begin with one tiny step.'", "emotion": "curious"},
-            {"text": "So Bunny took one step. Then another. Tap, tap, tap! Soon he reached the little bridge.", "emotion": "excited"},
-            {"text": "Duck held out a wing. 'We can cross together.' Step, step, step—and they made it!", "emotion": "happy"},
-            {"text": "Can you guess what Bunny tried next? A tiny red strawberry. Crunch! 'Yum!'", "emotion": "curious"},
-            {"text": "Bunny rolled a yellow ball and waved to his new friends. Whee! Everyone laughed and played.", "emotion": "excited", "gesture": "wave"},
-            {"text": "On the way home, Bunny stood tall. 'I felt scared, but I tried.' His brave little heart felt big, warm, and happy.", "emotion": "happy"},
+            {"text": "This is Bunny. Hop, hop, hop!", "emotion": "happy"},
+            {"text": "Bunny sees a bridge. Bunny is scared.", "emotion": "curious"},
+            {"text": "Can Bunny do it?", "emotion": "curious", "pause": 2.5},
+            {"text": "One step. Two steps. Three steps!", "emotion": "excited"},
+            {"text": "Yay! Bunny did it! Bunny waves to Duck.", "emotion": "excited",
+             "gesture": "wave", "copy": "wave"},
+            {"text": "Bunny and Duck play. Bunny is happy.", "emotion": "happy"},
         ],
     },
     {
         "id": 3,
-        "title": "The Friendly Robot and the Rainbow",
+        "title": "The Robot and the Rainbow",
         "sections": [
-            {"text": "Beep was a small, friendly robot. Beep-boop! After the rain, he looked up and gasped. 'Wow!'", "emotion": "excited"},
-            {"text": "A rainbow curved across the sky—but all its colors were gone. Where could they be?", "emotion": "curious"},
-            {"text": "Robin brought a red berry. Cat found an orange leaf. Chick carried a yellow flower.", "emotion": "happy"},
-            {"text": "Red, orange, yellow! Beep held them high. Zip, zap, zoom! Three bright bands began to glow.", "emotion": "excited"},
-            {"text": "Frog found green grass. Butterfly showed blue wings. Snail shared a tiny purple shell.", "emotion": "happy"},
-            {"text": "Then—whoosh! The wind mixed every color. Can you guess what the friends did?", "emotion": "curious"},
-            {"text": "They formed a team and passed each color along. Beep placed every one in its special spot.", "emotion": "happy"},
-            {"text": "The rainbow sparkled! Beep waved and cheered, 'We did it together!' Kindness and teamwork had filled the whole sky with color.", "emotion": "excited", "gesture": "wave"},
+            {"text": "This is Beep. Beep is a robot. Beep, beep!", "emotion": "excited"},
+            {"text": "Rain, rain, rain. Then the sun comes out.", "emotion": "curious"},
+            {"text": "What is in the sky?", "emotion": "curious", "pause": 2.5},
+            {"text": "A rainbow! Red, yellow, green, blue!", "emotion": "excited"},
+            {"text": "Beep waves to the rainbow.", "emotion": "happy",
+             "gesture": "wave", "copy": "wave"},
+            {"text": "Bye bye, rainbow! Beep is happy.", "emotion": "happy"},
         ],
     },
 ]
+
+COPY_PROMPTS = {
+    "wave": "Can you wave too?",
+    "clap": "Can you clap too?",
+    "thumbs_up": "Can you show thumbs up too?",
+}
+COPY_WAIT_SECONDS = 8.0
+COPY_PRAISE = "Great job!"
+# Used when no copy was seen. It must never sound like the child failed.
+COPY_CONTINUE = "That was fun! Let's go on."
+
+Rect = tuple[int, int, int, int]  # left, top, right, bottom
+
+
+def point_in_rect(x: int, y: int, rect: Rect | None) -> bool:
+    return rect is not None and rect[0] <= x < rect[2] and rect[1] <= y < rect[3]
+
+
+def draw_button(frame: np.ndarray, rect: Rect, label: str, color) -> None:
+    """Draw one large touch or mouse target with a centered label."""
+    left, top, right, bottom = rect
+    cv2.rectangle(frame, (left, top), (right - 1, bottom - 1), color, -1)
+    cv2.rectangle(frame, (left, top), (right - 1, bottom - 1), (255, 255, 255), 3)
+    (text_width, text_height), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 1.0, 3)
+    cv2.putText(
+        frame, label,
+        ((left + right - text_width) // 2, (top + bottom + text_height) // 2),
+        cv2.FONT_HERSHEY_SIMPLEX, 1.0, (255, 255, 255), 3, cv2.LINE_AA,
+    )
+
+
+def draw_story_button(frame: np.ndarray) -> Rect:
+    """Draw STORY over the camera panel, clear of MIMIC, and return its click area."""
+    # compose_display gives the camera at least the top 61% of the window.
+    bottom = int(frame.shape[0] * 0.61)
+    rect = (16, bottom - 70, 196, bottom)
+    draw_button(frame, rect, "STORY", (190, 120, 40))
+    return rect
+
 
 for _story in STORIES:
     _story["text"] = "\n\n".join(section["text"] for section in _story["sections"])
@@ -84,10 +125,16 @@ class StoryMode:
 
     def __init__(self, selector: StorySelector | None = None,
                  on_gesture_cue: Callable[[str, int], None] | None = None,
-                 on_emotion_cue: Callable[[str, int], None] | None = None) -> None:
+                 on_emotion_cue: Callable[[str, int], None] | None = None,
+                 copy_wait: float = COPY_WAIT_SECONDS) -> None:
         self.selector = selector or StorySelector()
         self._on_gesture_cue = on_gesture_cue or (lambda _gesture, _section: None)
         self._on_emotion_cue = on_emotion_cue or (lambda _emotion, _section: None)
+        self._copy_wait = copy_wait
+        self._copy_done = threading.Event()
+        self._line: str | None = None
+        self.awaiting_gesture: str | None = None
+        self.stop_button: Rect | None = None
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._worker: threading.Thread | None = None
@@ -110,16 +157,20 @@ class StoryMode:
         with self._lock:
             if self.story is None:
                 return ""
+            if self._line is not None:
+                return self._line
             return self.story["sections"][self.section_index]["text"]
 
     def start(self, narrator, story: dict | None = None) -> bool:
-        if self.active:
+        if self.active or (self._worker is not None and self._worker.is_alive()):
             return False
         with self._lock:
             self.active = True
             self.story = story or self.selector.next_story()
             self.section_index = 0
             self.current_gesture = None
+            self.awaiting_gesture = None
+            self._line = None
         self._narrator = narrator
         self._stop.clear()
         narrator.pause_listening()
@@ -145,14 +196,50 @@ class StoryMode:
                     self._on_gesture_cue(self.current_gesture, index)
                 if not self._speak(section["text"]):
                     return
+                if section.get("copy") and not self._invite_copy(section["copy"], index):
+                    return
+                if section.get("pause") and self._stop.wait(section["pause"]):
+                    return
             self._on_emotion_cue("happy", len(self.story["sections"]))
             self._speak("The end! I hope you liked my story!")
         finally:
             with self._lock:
                 self.active = False
                 self.current_gesture = None
+                self.awaiting_gesture = None
+                self._line = None
             if self._narrator is not None:
                 self._narrator.resume_listening()
+
+    def child_gesture(self, gesture_name: str | None) -> bool:
+        """Report a gesture seen by the camera; True when it is the awaited one."""
+        if gesture_name is None or gesture_name != self.awaiting_gesture:
+            return False
+        self._copy_done.set()
+        return True
+
+    def _invite_copy(self, gesture: str, index: int) -> bool:
+        """Ask the child to copy, wait a moment, then respond kindly either way."""
+        self._copy_done.clear()
+        with self._lock:
+            self._line = COPY_PROMPTS[gesture]
+            self.awaiting_gesture = gesture
+        self._on_gesture_cue(gesture, index)
+        if not self._speak(COPY_PROMPTS[gesture]):
+            return False
+        copied = self._copy_done.wait(timeout=self._copy_wait)
+        with self._lock:
+            self.awaiting_gesture = None
+        if self._stop.is_set():
+            return False
+        reply = COPY_PRAISE if copied else COPY_CONTINUE
+        with self._lock:
+            self._line = reply
+        self._on_emotion_cue("excited" if copied else "happy", index)
+        finished = self._speak(reply)
+        with self._lock:
+            self._line = None
+        return finished
 
     def _speak(self, text: str) -> bool:
         if self._stop.is_set():
@@ -162,6 +249,7 @@ class StoryMode:
 
     def stop(self) -> None:
         self._stop.set()
+        self._copy_done.set()  # Wake a pending copy invitation immediately.
         if self._narrator is not None:
             self._narrator.cancel_speech()
             self._narrator.resume_listening()
@@ -170,12 +258,21 @@ class StoryMode:
         with self._lock:
             self.active = False
             self.current_gesture = None
+            self.awaiting_gesture = None
+            self._line = None
 
     close = stop
 
     def handle_key(self, key: int) -> None:
-        if key & 0xFF in (ord("b"), ord("B"), 27):
+        if key & 0xFF in (ord("b"), ord("B"), ord(" "), 27):
             self.stop()
+
+    def handle_click(self, x: int, y: int) -> bool:
+        """Stop the story when its large STOP button is pressed."""
+        if self.active and point_in_rect(x, y, self.stop_button):
+            self.stop()
+            return True
+        return False
 
     def render(self, camera_frame: np.ndarray, character_frame: np.ndarray) -> np.ndarray:
         """Compose camera-left and character-right with compact live subtitles."""
@@ -194,6 +291,7 @@ class StoryMode:
             cv2.putText(character, line, (18, y), cv2.FONT_HERSHEY_SIMPLEX,
                         0.48, (246, 244, 249), 1, cv2.LINE_AA)
             y += 24
-        cv2.putText(character, "B / ESC: Stop story", (18, height - 10),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.36, (184, 178, 195), 1, cv2.LINE_AA)
-        return np.hstack((camera, character))
+        view = np.hstack((camera, character))
+        self.stop_button = (12, height - 82, 192, height - 12)
+        draw_button(view, self.stop_button, "STOP", (50, 50, 200))
+        return view

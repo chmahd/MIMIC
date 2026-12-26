@@ -14,7 +14,7 @@ MIMIC is a Final Year Project (FYP) focused on computer vision. It identifies a 
 - Saved gesture retrieval and landmark replay
 - Safety handling for unknown and multiple faces
 - Automated non-camera tests for core behavior
-- Built-in offline Story Mode with three stories for ages 3–5
+- Built-in offline Story Mode with three short stories for ages 2–4, with a “can you wave too?” moment
 
 ## How It Works
 
@@ -81,7 +81,8 @@ MIMIC/
 |   |-- gesture_detection.py      # WaveDetector and standalone wave preview
 |   `-- gesture_replay.py         # Recording, serialization, and replay rendering
 |-- stories/
-|   `-- story_mode.py             # Automatic local stories and visual story gestures
+|   |-- story_mode.py             # Automatic local stories, buttons, and copy moments
+|   `-- copy_check.py             # Camera check for the gesture a child copies
 |-- voice/                        # Offline recognition, intents, and speech output
 |-- database/
 |   |-- init_db.py                # Creates the SQLite schema
@@ -171,9 +172,14 @@ Press `Q` or `Esc` in a preview window to close it safely.
 
 ## Story Mode
 
-Story Mode is designed for children aged 3–5 and includes three fixed stories stored locally. After waking MIMIC, say `tell me a story`, `tell a story`, `story time`, or `can you tell me a story`. MIMIC automatically chooses a story, narrates it in a friendly offline voice, says “The end! I hope you liked my story!”, and returns to normal interaction. No page selection or manual reading control is required.
+Story Mode is designed for children aged 2–4. It includes three fixed stories stored locally, each with six short parts, short sentences, and everyday words. It has been tested with automated tests only, not yet with children.
 
-During narration, the live camera remains visible on the left while the large 2D MIMIC character tells the story on the right. MIMIC changes between simple happy, curious, and excited expressions, speaks with an animated mouth, and performs its own wave animation at annotated moments. A small area beneath the character shows only the current short subtitle; normal recording status and saved-gesture replay are hidden. Press `B` or `Esc` to stop safely; `S` remains a developer fallback. Recognition uses local Faster Whisper and narration uses local `pyttsx3`, so no cloud service or API is required. Future versions may include more stories and personalized stories.
+- **Start:** press the large `STORY` button on the screen, press `Space`, or say `tell me a story`, `tell a story`, or `story time`. The button matters because speech recognition is unreliable for very young voices. `S` also works.
+- **During the story:** MIMIC narrates slowly in an offline voice, changes expression, and waves. After a question it stays quiet for a moment so the child can answer.
+- **Copy moment:** MIMIC waves, asks “Can you wave too?”, and watches with the camera for up to eight seconds. If it sees a wave it says “Great job!”. If not, it says “That was fun! Let's go on.” It never tells the child they were wrong. Nothing from this check is recorded or saved.
+- **Stop:** press the large `STOP` button, `Space`, `B`, or `Esc` at any time.
+
+Stories rotate, so the same one is never told twice in a row. Recognition uses local Faster Whisper and narration uses local `pyttsx3`, so no cloud service or API is required.
 
 ## Usage
 
