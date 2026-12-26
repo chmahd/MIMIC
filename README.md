@@ -181,6 +181,14 @@ Story Mode is designed for children aged 2–4. It includes three fixed stories 
 
 Stories rotate, so the same one is never told twice in a row. Recognition uses local Faster Whisper and narration uses local `pyttsx3`, so no cloud service or API is required.
 
+## Talking With MIMIC
+
+MIMIC only says fixed lines the team has written and checked; it does not generate free conversation. It answers greetings, `how are you`, `what's your name`, `I love you`, `let's play`, `thank you`, `bye`, and requests for a wave, clap, thumbs up, or story.
+
+When it does not understand a phrase it asks “Hmm! Do you want a story?”, and `yes` starts one. After two misses in a row it stays quiet until it hears something it knows, so a television does not keep it talking.
+
+Fixed lines can be recorded by a person: see [voice/clips/README.md](voice/clips/README.md). Lines without a recording use the computer voice.
+
 ## Usage
 
 ```powershell
@@ -210,6 +218,7 @@ python tests\face_recognition_test.py
 python tests\gesture_detection_test.py
 python tests\gesture_replay_test.py
 python tests\story_mode_test.py
+python tests\voice_replies_test.py
 ```
 
 Syntax compilation:

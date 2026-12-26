@@ -127,4 +127,6 @@ class Pyttsx3SpeechOutput(SpeechOutput):
 
 
 def create_default_speech_output() -> SpeechOutput:
-    return Pyttsx3SpeechOutput()
+    from .recorded_speech import RecordedSpeechOutput
+
+    return RecordedSpeechOutput(Pyttsx3SpeechOutput())

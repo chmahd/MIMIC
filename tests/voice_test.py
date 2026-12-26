@@ -359,6 +359,10 @@ class VoiceResponsePipelineTests(unittest.TestCase):
             "thumbs up",
             "thanks",
             "wake up",
+            "what's your name",
+            "i love you",
+            "let's play",
+            "bye bye",
         )
         try:
             for phrase in phrases:

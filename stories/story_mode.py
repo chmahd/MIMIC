@@ -58,6 +58,9 @@ STORIES = [
     },
 ]
 
+STORY_INTRODUCTION = "Okay! Let me tell you a story!"
+STORY_ENDING = "The end! I hope you liked my story!"
+
 COPY_PROMPTS = {
     "wave": "Can you wave too?",
     "clap": "Can you clap too?",
@@ -183,7 +186,7 @@ class StoryMode:
     def _run_story(self) -> None:
         try:
             self._on_emotion_cue("excited", -1)
-            if not self._speak("Okay! Let me tell you a story!"):
+            if not self._speak(STORY_INTRODUCTION):
                 return
             for index, section in enumerate(self.story["sections"]):
                 if self._stop.is_set():
@@ -201,7 +204,7 @@ class StoryMode:
                 if section.get("pause") and self._stop.wait(section["pause"]):
                     return
             self._on_emotion_cue("happy", len(self.story["sections"]))
-            self._speak("The end! I hope you liked my story!")
+            self._speak(STORY_ENDING)
         finally:
             with self._lock:
                 self.active = False
