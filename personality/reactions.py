@@ -35,6 +35,10 @@ _VOICE_REACTIONS = {
     "CLAP_COMMAND": Reaction(ReactionKind.CELEBRATE, EmotionState.EXCITED, 1.5),
     "THUMBS_UP_COMMAND": Reaction(ReactionKind.BOUNCE, EmotionState.EXCITED, 1.1),
     "THANKS": Reaction(ReactionKind.SMILE, EmotionState.HAPPY, 1.8),
+    "ASK_NAME": Reaction(ReactionKind.WAVE_BACK, EmotionState.HAPPY, 1.6),
+    "LOVE": Reaction(ReactionKind.CELEBRATE, EmotionState.EXCITED, 1.5),
+    "PLAY_REQUEST": Reaction(ReactionKind.BOUNCE, EmotionState.EXCITED, 1.1),
+    "GOODBYE": Reaction(ReactionKind.WAVE_BACK, EmotionState.HAPPY, 1.6),
     "WAKE_UP": Reaction(ReactionKind.WAKE_UP, EmotionState.HAPPY, 2.2),
 }
 

@@ -4,6 +4,9 @@ import threading
 import time
 from abc import ABC, abstractmethod
 
+# Words per minute. Slower than the pyttsx3 default so ages 2-4 can follow.
+DEFAULT_SPEECH_RATE = 135
+
 
 class SpeechOutput(ABC):
     @abstractmethod
@@ -22,7 +25,7 @@ class Pyttsx3SpeechOutput(SpeechOutput):
 
     MINIMUM_PLAUSIBLE_PLAYBACK_SECONDS = 0.12
 
-    def __init__(self, rate: int = 165,
+    def __init__(self, rate: int = DEFAULT_SPEECH_RATE,
                  clock=time.monotonic) -> None:
         try:
             import pyttsx3  # noqa: F401 - validate the optional backend early
@@ -124,4 +127,6 @@ class Pyttsx3SpeechOutput(SpeechOutput):
 
 
 def create_default_speech_output() -> SpeechOutput:
-    return Pyttsx3SpeechOutput()
+    from .recorded_speech import RecordedSpeechOutput
+
+    return RecordedSpeechOutput(Pyttsx3SpeechOutput())

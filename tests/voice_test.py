@@ -5,6 +5,7 @@ import threading
 import time
 import types
 import unittest
+from types import SimpleNamespace
 from collections import deque
 from pathlib import Path
 from unittest.mock import patch
@@ -128,6 +129,23 @@ class SpeechCaptureTests(unittest.TestCase):
             )
         )
         self.assertFalse(is_portaudio_stream_error(RuntimeError("model failed")))
+
+    def test_transcription_uses_in_memory_samples_not_a_file(self):
+        import numpy as np
+
+        received = []
+
+        class Model:
+            def transcribe(self, audio, **_options):
+                received.append(audio)
+                return [SimpleNamespace(text=" Tell me a story! ")], None
+
+        recognizer = FasterWhisperRecognizer.__new__(FasterWhisperRecognizer)
+        recognizer._model = Model()
+        audio = np.array([0, 16384, -32768], dtype=np.int16).tobytes()
+        self.assertEqual(recognizer._transcribe(audio), "tell me a story")
+        self.assertEqual(received[0].dtype, np.float32)
+        self.assertEqual(received[0].tolist(), [0.0, 0.5, -1.0])
 
     def test_microphone_stream_restarts_and_supports_later_conversation(self):
         recognizer = FasterWhisperRecognizer.__new__(FasterWhisperRecognizer)
@@ -341,6 +359,10 @@ class VoiceResponsePipelineTests(unittest.TestCase):
             "thumbs up",
             "thanks",
             "wake up",
+            "what's your name",
+            "i love you",
+            "let's play",
+            "bye bye",
         )
         try:
             for phrase in phrases:

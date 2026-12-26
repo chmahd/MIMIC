@@ -1,6 +1,7 @@
 numpy>=1.26,<3
 opencv-python>=4.10.0,<5
-mediapipe>=0.10.14,<0.11
+# Pinned: 0.10.35 tries to send usage logs to Google; MIMIC must stay offline.
+mediapipe==0.10.32
 # Offline voice input and output (loaded lazily; no cloud service is used)
 faster-whisper>=1.1,<2
 sounddevice>=0.5,<1

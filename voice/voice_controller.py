@@ -11,6 +11,7 @@ from .intent_detector import IntentDetector, VoiceIntent
 from .speech_output import SpeechOutput, create_default_speech_output
 from .speech_recognition import (
     SpeechRecognizer,
+    clean_transcript,
     create_default_recognizer,
     is_likely_incomplete_transcript,
 )
@@ -44,7 +45,24 @@ RESPONSES: Dict[str, str] = {
     "THUMBS_UP_COMMAND": "Thank you! Thumbs up!",
     "THANKS": "You're welcome!",
     "WAKE_UP": "I'm awake! What are we doing?",
+    "ASK_NAME": "I am MIMIC! I am your friendly toy!",
+    "LOVE": "Aww! That makes me so happy!",
+    "PLAY_REQUEST": "Yay! Let's play! Can you clap?",
+    "GOODBYE": "Bye bye! See you soon!",
 }
+
+# Gentle replies to speech MIMIC does not understand. The first offers a story,
+# so a "yes" soon afterwards starts one.
+STORY_OFFER = "Hmm! Do you want a story?"
+FALLBACK_RESPONSES = (STORY_OFFER, "I am still learning! Can you wave to me?")
+OFFER_DECLINED = "Okay! Maybe later."
+# A television or adults talking must not keep MIMIC chattering: it stays quiet
+# after this many misses in a row until it hears something it knows.
+MAX_CONSECUTIVE_FALLBACKS = 2
+FALLBACK_COOLDOWN_SECONDS = 8.0
+OFFER_ANSWER_SECONDS = 12.0
+YES_WORDS = frozenset(("yes", "yeah", "yep", "yay", "ok", "okay", "please"))
+NO_WORDS = frozenset(("no", "nope"))
 
 COMBINED_RESPONSES = {
     frozenset(("GREETING", "HOW_ARE_YOU")): (
@@ -79,6 +97,9 @@ class VoiceController:
         self.is_speaking = False
         self.error: Optional[str] = None
         self._message_visible_until = 0.0
+        self._fallback_count = 0
+        self._last_fallback_at = float("-inf")
+        self._offer_expires_at = float("-inf")
         self._state_lock = threading.Lock()
         self._stop = threading.Event()
         self._listening_paused = threading.Event()
@@ -120,14 +141,50 @@ class VoiceController:
         """Run recognized text through the single response/TTS path."""
         print(f"Transcript received: {text}")
         self.status = VoiceStatus.PROCESSING
-        result = self.process_text(text)
+        result = self._answer_story_offer(text) or self.process_text(text)
+        if result.intent.name == "UNKNOWN":
+            result = VoiceResponse(result.intent, self._fallback_text(text))
+        else:
+            self._fallback_count = 0
         print(f"Intent detected: {result.intent.name}")
         if not result.text:
             self.status = VoiceStatus.LISTENING
             return result
         print(f"Response generated: {result.text}")
         self.speak_response(result.text, wait=wait)
+        if result.text == STORY_OFFER:
+            self._offer_expires_at = self._clock() + OFFER_ANSWER_SECONDS
         return result
+
+    def _answer_story_offer(self, text: str) -> Optional[VoiceResponse]:
+        """Treat a short yes or no as the answer to a recent story offer."""
+        if self._clock() > self._offer_expires_at:
+            return None
+        self._offer_expires_at = float("-inf")
+        words = clean_transcript(text).split()
+        if not words or len(words) > 3:
+            return None
+        if NO_WORDS.intersection(words):
+            return VoiceResponse(VoiceIntent("OFFER_DECLINED"), OFFER_DECLINED)
+        if YES_WORDS.intersection(words):
+            intent = VoiceIntent("STORY_REQUEST")
+            self.on_intent(intent)
+            return VoiceResponse(intent, "")
+        return None
+
+    def _fallback_text(self, text: str) -> str:
+        """Pick a gentle reply, or nothing for noise and background talk."""
+        now = self._clock()
+        if (
+            len(clean_transcript(text).split()) < 2
+            or self._fallback_count >= MAX_CONSECUTIVE_FALLBACKS
+            or now - self._last_fallback_at < FALLBACK_COOLDOWN_SECONDS
+        ):
+            return ""
+        reply = FALLBACK_RESPONSES[self._fallback_count % len(FALLBACK_RESPONSES)]
+        self._fallback_count += 1
+        self._last_fallback_at = now
+        return reply
 
     def speak_response(self, text: str, wait: bool = False) -> None:
         """Queue an interaction response through the same serialized TTS path."""
