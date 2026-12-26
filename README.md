@@ -198,7 +198,7 @@ MIMIC only says fixed lines the team has written and checked; it does not genera
 
 When it does not understand a phrase it asks “Hmm! Do you want a story?”, and `yes` starts one. After two misses in a row it stays quiet until it hears something it knows, so a television does not keep it talking.
 
-Fixed lines can be recorded by a person: see [voice/clips/README.md](voice/clips/README.md). Lines without a recording use the computer voice.
+Fixed lines are played from natural-sounding clips in `voice/clips`, so no internet is needed. They were made once with an artificial voice; a person's recording can replace any of them: see [voice/clips/README.md](voice/clips/README.md). Lines without a clip use the computer voice.
 
 ## Usage
 
