@@ -54,10 +54,13 @@ from gestures.thumbs_up import (  # noqa: E402
 )
 from personality.character_renderer import CharacterRenderer, compose_display  # noqa: E402
 from personality.emotion_engine import EmotionEngine  # noqa: E402
+from safety.parent_screen import ParentScreen  # noqa: E402
+from safety.parent_settings import ParentSettings, PlayTimer  # noqa: E402
+from safety.resting_view import draw_camera_sign, render_resting_view  # noqa: E402
 from stories.copy_check import CopyGestureWatcher  # noqa: E402
 from stories.story_mode import (  # noqa: E402
     StoryMode,
-    draw_story_button,
+    draw_home_buttons,
     point_in_rect,
 )
 from tracking.pose_tracking import (  # noqa: E402
@@ -66,7 +69,7 @@ from tracking.pose_tracking import (  # noqa: E402
     landmark_is_reliable,
     open_default_camera,
 )
-from voice.voice_controller import VoiceController  # noqa: E402
+from voice.voice_controller import RESPONSES, VoiceController  # noqa: E402
 from app.replay_selection import (  # noqa: E402
     ReplaySelection,
     activate_saved_replay,
@@ -107,9 +110,9 @@ def main() -> int:
             create_pose_landmarker() as pose_landmarker,
             create_hand_landmarker() as hand_landmarker,
         ):
-            camera = open_default_camera()
-            if not camera.isOpened():
-                raise RuntimeError("Could not open the default webcam.")
+            settings = ParentSettings()
+            play_timer = PlayTimer(settings)
+            parent_screen = ParentScreen(settings, play_timer)
 
             smoother = LandmarkSmoother()
             gesture_classifier = GestureClassifier()
@@ -124,6 +127,7 @@ def main() -> int:
             story_mode = StoryMode(
                 on_gesture_cue=lambda gesture, _index: emotion_engine.gesture_detected(gesture),
                 on_emotion_cue=lambda emotion, _index: emotion_engine.story_emotion_changed(emotion),
+                can_see=lambda: settings.camera_enabled,
             )
             story_requested = threading.Event()
 
@@ -134,7 +138,9 @@ def main() -> int:
 
             copy_watcher = CopyGestureWatcher()
             copy_watching = False
-            story_button = None
+            buttons = {}
+            said_goodbye = False
+            was_quiet = False
             clicks = queue.SimpleQueue()
 
             def handle_mouse(event, x, y, _flags, _data) -> None:
@@ -148,6 +154,60 @@ def main() -> int:
             if not voice_controller.start():
                 print(f"Voice disabled: {voice_controller.error}", file=sys.stderr)
             replay_identity = None
+
+            def stop_everything() -> None:
+                """Silence and still MIMIC at once, whatever it was doing."""
+                nonlocal recording_arm_gesture
+                story_requested.clear()
+                story_mode.stop()
+                voice_controller.cancel_speech()
+                replay.clear()
+                hand_replay.clear()
+                replay_selection.reset()
+                recorder.set_owner(None)
+                hand_recorder.set_owner(None)
+                recording_arm_gesture = None
+                emotion_engine.active_reaction = None
+
+            def open_parent_screen() -> None:
+                stop_everything()
+                parent_screen.open()
+
+            def press_button(x: int, y: int) -> None:
+                if parent_screen.is_open:
+                    parent_screen.handle_click(x, y)
+                elif story_mode.active:
+                    story_mode.handle_click(x, y)
+                elif point_in_rect(x, y, buttons.get("story")):
+                    story_requested.set()
+                elif point_in_rect(x, y, buttons.get("stop")):
+                    stop_everything()
+                elif point_in_rect(x, y, buttons.get("parent")):
+                    open_parent_screen()
+
+            def press_key(key: int) -> bool:
+                """Run a keyboard shortcut; return True when the app should close."""
+                pressed = chr(key & 0xFF).lower() if key != -1 else ""
+                if pressed in ("s", " ") and "story" in buttons:
+                    story_requested.set()
+                elif pressed == "b":
+                    stop_everything()
+                elif pressed == "p":
+                    open_parent_screen()
+                return pressed in ("q", "\x1b")
+
+            def resting_view(title: str, detail: str, now: float):
+                return render_resting_view(
+                    character_renderer.render(
+                        emotion_engine.update(now), width=320, height=400,
+                        reaction=emotion_engine.active_reaction,
+                        progress=emotion_engine.reaction_progress(now),
+                        speaking=voice_controller.is_speaking,
+                        speaking_phase=now * 3.5,
+                    ),
+                    title, detail,
+                )
+
             started_at = time.monotonic()
             last_pose_timestamp = -1
             detected_until = 0.0
@@ -158,18 +218,65 @@ def main() -> int:
             print("Integrated wave + thumbs-up + clap detection started. Press the STORY button or SPACE, or say 'tell me a story'; Q or ESC closes.")
 
             while True:
-                success, frame = camera.read()
-                if not success:
-                    raise RuntimeError("Could not read a frame from the webcam.")
                 now = time.monotonic()
-                analysis_frame = frame.copy()
-
                 while not clicks.empty():
-                    click = clicks.get()
-                    if story_mode.active:
-                        story_mode.handle_click(*click)
-                    elif point_in_rect(*click, story_button):
-                        story_requested.set()
+                    press_button(*clicks.get())
+
+                if parent_screen.faces_changed:
+                    parent_screen.faces_changed = False
+                    registered_faces = load_registered_face_records()
+                    replay_identity = None
+
+                time_over = play_timer.is_over and not story_mode.active
+                quiet = parent_screen.is_open or time_over
+                if quiet:
+                    voice_controller.pause_listening()
+                elif was_quiet:
+                    voice_controller.resume_listening()
+                was_quiet = quiet
+
+                # The camera is released, not just ignored, when MIMIC may not look.
+                camera_wanted = settings.camera_enabled and not quiet
+                if camera is not None and not camera_wanted:
+                    camera.release()
+                    camera = None
+                    emotion_engine.set_user_present(False, now)
+                elif camera is None and camera_wanted:
+                    camera = open_default_camera()
+                    if not camera.isOpened():
+                        raise RuntimeError("Could not open the default webcam.")
+
+                if parent_screen.is_open:
+                    play_timer.tick(False)
+                    buttons = {}
+                    cv2.imshow(WINDOW_NAME, parent_screen.render())
+                    key = cv2.waitKeyEx(20)
+                    if key != -1:
+                        parent_screen.handle_key(key)
+                    continue
+
+                if time_over:
+                    play_timer.tick(False)
+                    story_requested.clear()
+                    if not said_goodbye:
+                        said_goodbye = True
+                        voice_controller.speak_response(RESPONSES["GOODBYE"])
+                    view = resting_view("Play time is over", "See you tomorrow!", now)
+                    draw_camera_sign(view, False)
+                    buttons = draw_home_buttons(view, 640, ("parent",))
+                    cv2.imshow(WINDOW_NAME, view)
+                    if press_key(cv2.waitKeyEx(20)):
+                        return 0
+                    continue
+                said_goodbye = False
+
+                if camera is not None:
+                    success, frame = camera.read()
+                    if not success:
+                        raise RuntimeError("Could not read a frame from the webcam.")
+                else:
+                    frame = np.full((480, 640, 3), (43, 29, 53), np.uint8)
+                analysis_frame = frame.copy()
 
                 if story_requested.is_set() and not story_mode.active:
                     story_requested.clear()
@@ -178,7 +285,8 @@ def main() -> int:
                     story_mode.start(voice_controller)
 
                 if story_mode.active:
-                    if story_mode.awaiting_gesture is not None:
+                    play_timer.tick(True)
+                    if story_mode.awaiting_gesture is not None and camera is not None:
                         if not copy_watching:
                             copy_watcher.reset()
                             copy_watching = True
@@ -210,6 +318,7 @@ def main() -> int:
                         speaking=voice_controller.is_speaking,
                         speaking_phase=now * 3.5,
                     )
+                    draw_camera_sign(frame, camera is not None)
                     cv2.imshow(WINDOW_NAME, story_mode.render(frame, character_frame))
                     key = cv2.waitKeyEx(1)
                     if key != -1:
@@ -218,7 +327,20 @@ def main() -> int:
                         story_mode.handle_key(key)
                     continue
 
+                if camera is None:
+                    play_timer.tick(False)
+                    view = resting_view(
+                        "My eyes are closed", "The camera is off. Stories still work.", now
+                    )
+                    draw_camera_sign(view, False)
+                    buttons = draw_home_buttons(view, 640)
+                    cv2.imshow(WINDOW_NAME, view)
+                    if press_key(cv2.waitKeyEx(20)):
+                        return 0
+                    continue
+
                 faces = detect_faces(analysis_frame, face_detector)
+                play_timer.tick(len(faces) > 0)
                 matches = []
                 for face in faces:
                     try:
@@ -475,6 +597,7 @@ def main() -> int:
                     gesture_status,
                     save_status if now < save_status_until else "Recording: None",
                 )
+                draw_camera_sign(frame, True)
                 replay_frame = None
                 if sole_match and replay_selection.active_gesture is not None:
                     gesture_row = get_gesture_for_face(
@@ -533,14 +656,9 @@ def main() -> int:
                     voice_status=voice_controller.status.value,
                     voice_message=voice_controller.visible_message(now),
                 )
-                story_button = draw_story_button(display_frame)
+                buttons = draw_home_buttons(display_frame)
                 cv2.imshow(WINDOW_NAME, display_frame)
-                key = cv2.waitKeyEx(1)
-                if key & 0xFF in (ord("s"), ord("S"), ord(" ")):
-                    replay.clear()
-                    hand_replay.clear()
-                    story_mode.start(voice_controller)
-                elif key & 0xFF in (ord("q"), ord("Q"), 27):
+                if press_key(cv2.waitKeyEx(1)):
                     return 0
     except (sqlite3.Error, FileNotFoundError, LookupError, OSError, RuntimeError, cv2.error) as error:
         print(f"Error: Integrated flow failed: {error}", file=sys.stderr)
@@ -550,6 +668,8 @@ def main() -> int:
     finally:
         if "story_mode" in locals():
             story_mode.close()
+        if "play_timer" in locals():
+            play_timer.save()
         if voice_controller is not None:
             voice_controller.stop()
         if camera is not None:

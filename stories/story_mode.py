@@ -91,13 +91,21 @@ def draw_button(frame: np.ndarray, rect: Rect, label: str, color) -> None:
     )
 
 
-def draw_story_button(frame: np.ndarray) -> Rect:
-    """Draw STORY over the camera panel, clear of MIMIC, and return its click area."""
-    # compose_display gives the camera at least the top 61% of the window.
-    bottom = int(frame.shape[0] * 0.61)
-    rect = (16, bottom - 70, 196, bottom)
-    draw_button(frame, rect, "STORY", (190, 120, 40))
-    return rect
+def draw_home_buttons(frame: np.ndarray, bottom: int | None = None,
+                      names=("story", "stop", "parent")) -> dict[str, Rect]:
+    """Draw the chosen large buttons in one row and return their click areas."""
+    if bottom is None:
+        # compose_display gives the camera at least the top 61% of the window.
+        bottom = int(frame.shape[0] * 0.61)
+    width = frame.shape[1]
+    places = {
+        "story": ((16, bottom - 70, 196, bottom), "STORY", (190, 120, 40)),
+        "stop": ((212, bottom - 70, 392, bottom), "STOP", (50, 50, 200)),
+        "parent": ((width - 176, bottom - 56, width - 16, bottom), "PARENT", (110, 90, 80)),
+    }
+    for name in names:
+        draw_button(frame, *places[name])
+    return {name: places[name][0] for name in names}
 
 
 for _story in STORIES:
@@ -129,11 +137,13 @@ class StoryMode:
     def __init__(self, selector: StorySelector | None = None,
                  on_gesture_cue: Callable[[str, int], None] | None = None,
                  on_emotion_cue: Callable[[str, int], None] | None = None,
-                 copy_wait: float = COPY_WAIT_SECONDS) -> None:
+                 copy_wait: float = COPY_WAIT_SECONDS,
+                 can_see: Callable[[], bool] = lambda: True) -> None:
         self.selector = selector or StorySelector()
         self._on_gesture_cue = on_gesture_cue or (lambda _gesture, _section: None)
         self._on_emotion_cue = on_emotion_cue or (lambda _emotion, _section: None)
         self._copy_wait = copy_wait
+        self._can_see = can_see
         self._copy_done = threading.Event()
         self._line: str | None = None
         self.awaiting_gesture: str | None = None
@@ -199,8 +209,10 @@ class StoryMode:
                     self._on_gesture_cue(self.current_gesture, index)
                 if not self._speak(section["text"]):
                     return
-                if section.get("copy") and not self._invite_copy(section["copy"], index):
-                    return
+                # Without a camera MIMIC could not notice a copy, so it does not ask.
+                if section.get("copy") and self._can_see():
+                    if not self._invite_copy(section["copy"], index):
+                        return
                 if section.get("pause") and self._stop.wait(section["pause"]):
                     return
             self._on_emotion_cue("happy", len(self.story["sections"]))

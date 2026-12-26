@@ -14,6 +14,8 @@ def get_connection() -> sqlite3.Connection:
     connection = sqlite3.connect(DATABASE_PATH)
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA foreign_keys = ON")
+    # Overwrite deleted rows so removed face data cannot be read from the file.
+    connection.execute("PRAGMA secure_delete = ON")
     return connection
 
 
@@ -40,6 +42,14 @@ def initialize_database() -> Path:
                 gesture_data BLOB,
                 created_at TEXT NOT NULL,
                 FOREIGN KEY(face_id) REFERENCES faces(id)
+            )
+            """
+        )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS settings (
+                name TEXT PRIMARY KEY,
+                value TEXT NOT NULL
             )
             """
         )
@@ -113,6 +123,35 @@ def replace_face(name: str, encoding, image_path: str | None = None) -> int:
             (name, encoding, image_path, _created_at(), face_id),
         )
         return face_id
+
+
+def delete_face(face_id: int) -> None:
+    """Delete one person and everything recorded about them, or nothing."""
+    with get_connection() as connection:
+        connection.execute("DELETE FROM gestures WHERE face_id = ?", (face_id,))
+        connection.execute("DELETE FROM faces WHERE id = ?", (face_id,))
+
+
+def get_setting(name: str) -> str | None:
+    """Return one stored parent setting, or None when it was never set."""
+    with get_connection() as connection:
+        row = connection.execute(
+            "SELECT value FROM settings WHERE name = ?", (name,)
+        ).fetchone()
+        return None if row is None else row["value"]
+
+
+def set_setting(name: str, value: str | None) -> None:
+    """Store one parent setting; None removes it."""
+    with get_connection() as connection:
+        if value is None:
+            connection.execute("DELETE FROM settings WHERE name = ?", (name,))
+        else:
+            connection.execute(
+                "INSERT INTO settings (name, value) VALUES (?, ?) "
+                "ON CONFLICT(name) DO UPDATE SET value = excluded.value",
+                (name, value),
+            )
 
 
 def gesture_exists_for_face(face_id: int, gesture_name: str) -> bool:
