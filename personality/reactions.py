@@ -13,6 +13,8 @@ class ReactionKind(str, Enum):
     BOUNCE = "bounce"
     CELEBRATE = "celebrate"
     WAKE_UP = "wake_up"
+    SHOW_CLAP = "show_clap"
+    SHOW_THUMBS_UP = "show_thumbs_up"
 
 
 @dataclass(frozen=True)
@@ -26,6 +28,13 @@ _GESTURE_REACTIONS = {
     "wave": Reaction(ReactionKind.WAVE_BACK, EmotionState.HAPPY, 1.6),
     "thumbs_up": Reaction(ReactionKind.BOUNCE, EmotionState.EXCITED, 1.1),
     "clap": Reaction(ReactionKind.CELEBRATE, EmotionState.EXCITED, 1.5),
+}
+
+# What MIMIC does when it shows a child the gesture to copy.
+_DEMONSTRATIONS = {
+    "wave": _GESTURE_REACTIONS["wave"],
+    "clap": Reaction(ReactionKind.SHOW_CLAP, EmotionState.HAPPY, 2.2),
+    "thumbs_up": Reaction(ReactionKind.SHOW_THUMBS_UP, EmotionState.HAPPY, 2.4),
 }
 
 _VOICE_REACTIONS = {
@@ -50,6 +59,11 @@ SLEEPING_CLAP_REACTION = Reaction(
 def reaction_for_gesture(gesture_name: str) -> Optional[Reaction]:
     """Return a companion reaction without affecting gesture replay selection."""
     return _GESTURE_REACTIONS.get(gesture_name.lower())
+
+
+def demonstration_for_gesture(gesture_name: str) -> Optional[Reaction]:
+    """Return the movement that shows this gesture clearly, for copying."""
+    return _DEMONSTRATIONS.get(gesture_name.lower())
 
 
 def reaction_for_voice_intent(intent_name: str) -> Optional[Reaction]:

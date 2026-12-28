@@ -2,10 +2,13 @@
 
 ## Overview
 
-MIMIC is a Final Year Project (FYP) focused on computer vision. It identifies a registered person, tracks their body and arm movements, and detects a wave gesture in real time. The system records the movement as body landmarks, stores the gesture against the person’s identity in SQLite, and can later retrieve and visually replay the saved motion.
+MIMIC is a Final Year Project (FYP): a companion toy for children aged 2–4. It knows the child, plays a copy game (wave, clap, thumbs up), and tells short stories. This repository is the laptop version. It has not yet been tested with children.
 
 ## Key Features
 
+- Copy game that greets a known child by name and starts by itself once per visit
+- Parent screen with PIN: add a child, camera off, daily play time, delete data
+- Accuracy and speed measurement tool
 - Real-time webcam processing
 - Face registration and recognition with YuNet and SFace
 - Body tracking with MediaPipe
@@ -82,8 +85,11 @@ MIMIC/
 |   `-- gesture_replay.py         # Recording, serialization, and replay rendering
 |-- stories/
 |   |-- story_mode.py             # Automatic local stories, buttons, and copy moments
+|   |-- copy_game.py              # Stand-alone copy game
+|   |-- visit.py                  # Starts the game by itself, once per visit
 |   `-- copy_check.py             # Camera check for the gesture a child copies
-|-- safety/                       # Parent PIN, camera switch, play time, and deletion
+|-- safety/                       # Parent PIN, child profiles, camera switch, and play time
+|-- evaluation/                   # Accuracy and speed measurement
 |-- voice/                        # Offline recognition, intents, and speech output
 |-- database/
 |   |-- init_db.py                # Creates the SQLite schema
@@ -121,7 +127,8 @@ The existing model provenance is preserved:
 SQLite stores identities in `faces` and learned gestures in `gestures`. Their foreign-key relationship is `faces.id -> gestures.face_id`.
 
 - `faces.encoding` stores the safely serialized NumPy SFace embedding.
-- `gestures.gesture_name` stores the gesture label, currently `wave`.
+- `faces.age` stores the age chosen by the parent, or nothing for an adult tester.
+- `gestures.gesture_name` stores the gesture label: `wave`, `clap`, or `thumbs_up`.
 - `gestures.gesture_data` stores the serialized motion-landmark sequence.
 
 No raw camera frame is required for gesture recording. Private local database contents are not included in this documentation.
@@ -162,14 +169,24 @@ The application initializes the database when needed. It can also be initialized
 python database\init_db.py
 ```
 
-Register a person, then start the integrated runtime:
+Start MIMIC, press `PARENT`, choose a PIN, and add a child:
 
 ```powershell
-python face\register_face.py
 python app\app.py
 ```
 
+`python face\register_face.py` still registers a face from the command line.
+
 Press `Q` or `Esc` in a preview window to close it safely.
+
+## Copy Game
+
+- **Starts by itself** about one second after MIMIC recognizes one enrolled child: it says “Hello Hira!” and begins. It does this once per visit; a new visit starts after 60 seconds away. Unknown people and groups start nothing. It also starts with the `PLAY` button, `G`, or by saying `let's play`.
+- **Play:** MIMIC says a short line, shows the gesture on screen, waits up to eight seconds, and praises a copy. Without a copy it shows the gesture once more, then says “That was fun! Let's go on.” It never says the child was wrong.
+- **Ends** after three gestures, on `STOP`, or quietly when nobody has been in view for 12 seconds. Nothing from the copy check is saved.
+- With the camera off the game cannot see a copy, so MIMIC offers a story instead.
+
+A name is spoken by the computer voice unless a clip exists. Make one with `python voice\make_clips.py ... --say "Hello Hira!"`. Do not commit a child's name.
 
 ## Story Mode
 
@@ -188,13 +205,14 @@ Stories rotate, so the same one is never told twice in a row. Recognition uses l
 - **PARENT** (or `P`) opens the parent screen. The first use asks for a 4-digit PIN; five wrong PINs lock it for 30 seconds. A forgotten PIN is removed with `python safety\reset_pin.py`.
 - **Camera off** releases the camera, so MIMIC cannot see. Stories still work and skip the copy moment. The picture always says `CAMERA ON` or `CAMERA OFF`.
 - **Play time** can be limited from 5 to 120 minutes a day. A story in progress finishes, then MIMIC says goodbye, turns the camera off, and starts nothing new until the next day. Time counts while a face is visible or a story plays.
-- **Delete a child's data** removes the name, face numbers, and movement recordings, and overwrites them in the database file.
+- **Add a child** asks for a nickname and age, then saves face numbers when exactly one face is visible. No photo is saved.
+- **Delete a child** removes the name, age, face numbers, and movement recordings, and overwrites them in the database file.
 
 All settings stay on this device. The PIN is stored only in protected form.
 
 ## Talking With MIMIC
 
-MIMIC only says fixed lines the team has written and checked; it does not generate free conversation. It answers greetings, `how are you`, `what's your name`, `I love you`, `let's play`, `thank you`, `bye`, and requests for a wave, clap, thumbs up, or story.
+MIMIC only says fixed lines the team has written and checked; it does not generate free conversation. It answers greetings, `how are you`, `what's your name`, `I love you`, `thank you`, `bye`, and requests for a wave, clap, thumbs up, or story.
 
 When it does not understand a phrase it asks “Hmm! Do you want a story?”, and `yes` starts one. After two misses in a row it stays quiet until it hears something it knows, so a television does not keep it talking.
 
@@ -219,6 +237,18 @@ python gestures\gesture_detection.py
 python app\app.py
 ```
 
+## Measuring Accuracy and Speed
+
+```powershell
+python evaluation\accuracy_test.py gestures A1      # person A1: 5 trials of each gesture + sitting still
+python evaluation\accuracy_test.py faces Faris      # an enrolled person, 20 trials
+python evaluation\accuracy_test.py faces unknown    # someone who is not enrolled, 20 trials
+python evaluation\accuracy_test.py speed            # time per camera picture
+python evaluation\accuracy_test.py report           # tables with counts
+```
+
+Codes start with `A` for adults and `C` for children, and the two are reported apart. Trials are saved in `evaluation/results.csv` on the tester's computer only; no picture is saved. **No accuracy has been measured yet.** Test children only with written parent consent and the required approval.
+
 ## Testing
 
 These automated tests do not require a camera:
@@ -230,13 +260,15 @@ python tests\gesture_detection_test.py
 python tests\gesture_replay_test.py
 python tests\story_mode_test.py
 python tests\parent_safety_test.py
+python tests\copy_game_test.py
+python tests\accuracy_report_test.py
 python tests\voice_replies_test.py
 ```
 
 Syntax compilation:
 
 ```powershell
-python -m compileall -q app database face gestures stories tracking voice tests
+python -m compileall -q app database face gestures stories tracking voice safety evaluation tests
 ```
 
 ## Runtime Safety / Edge Cases
@@ -253,7 +285,8 @@ python -m compileall -q app database face gestures stories tracking voice tests
 
 ## Current Limitations
 
-- The current system supports one gesture type: wave.
+- The system supports three gestures: wave, clap, and thumbs up.
+- Accuracy and speed have not been measured, and nothing has been tested with children.
 - Replay visualizes landmarks rather than raw video.
 - Recognition depends on lighting, camera quality, and face visibility.
 - Multi-person gesture ownership is intentionally restricted for safety.
@@ -261,10 +294,11 @@ python -m compileall -q app database face gestures stories tracking voice tests
 
 ## Future Work
 
+- Running on the toy hardware
 - More gesture types
 - Richer replay and visualization
 - Simultaneous multi-user gesture handling
-- A user interface or dashboard
+- A parent phone app
 - Gesture comparison and scoring
 - Improved robustness and performance
 

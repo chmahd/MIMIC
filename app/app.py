@@ -22,7 +22,12 @@ from database.database_manager import (  # noqa: E402
     get_gestures_for_face,
     initialize_database,
 )
-from face.face_encoding import create_face_encoding, detect_faces, load_face_models  # noqa: E402
+from face.face_encoding import (  # noqa: E402
+    create_face_encoding,
+    detect_faces,
+    load_face_models,
+    serialize_encoding,
+)
 from face.recognize_face import (  # noqa: E402
     draw_result,
     find_best_face_match,
@@ -58,18 +63,24 @@ from safety.parent_screen import ParentScreen  # noqa: E402
 from safety.parent_settings import ParentSettings, PlayTimer  # noqa: E402
 from safety.resting_view import draw_camera_sign, render_resting_view  # noqa: E402
 from stories.copy_check import CopyGestureWatcher  # noqa: E402
+from stories.copy_game import CopyGame  # noqa: E402
 from stories.story_mode import (  # noqa: E402
     StoryMode,
     draw_home_buttons,
     point_in_rect,
 )
+from stories.visit import VisitStarter  # noqa: E402
 from tracking.pose_tracking import (  # noqa: E402
     LandmarkSmoother,
     create_pose_landmarker,
     landmark_is_reliable,
     open_default_camera,
 )
-from voice.voice_controller import RESPONSES, VoiceController  # noqa: E402
+from voice.voice_controller import (  # noqa: E402
+    CAMERA_OFF_PLAY,
+    RESPONSES,
+    VoiceController,
+)
 from app.replay_selection import (  # noqa: E402
     ReplaySelection,
     activate_saved_replay,
@@ -78,6 +89,9 @@ from app.replay_selection import (  # noqa: E402
 
 
 WINDOW_NAME = "MIMIC Face + Gestures"
+# The copy game ends quietly when nobody has been in view for this long.
+CHILD_LEFT_SECONDS = 12.0
+PRESENCE_CHECK_SECONDS = 0.5
 
 
 def draw_integration_status(
@@ -112,7 +126,12 @@ def main() -> int:
         ):
             settings = ParentSettings()
             play_timer = PlayTimer(settings)
-            parent_screen = ParentScreen(settings, play_timer)
+            parent_screen = ParentScreen(
+                settings, play_timer,
+                encode_face=lambda picture, face: serialize_encoding(
+                    create_face_encoding(picture, face, face_recognizer)
+                ),
+            )
 
             smoother = LandmarkSmoother()
             gesture_classifier = GestureClassifier()
@@ -129,15 +148,29 @@ def main() -> int:
                 on_emotion_cue=lambda emotion, _index: emotion_engine.story_emotion_changed(emotion),
                 can_see=lambda: settings.camera_enabled,
             )
+            copy_game = CopyGame(
+                on_gesture_cue=lambda gesture, _index: emotion_engine.show_gesture(gesture),
+                on_emotion_cue=lambda emotion, _index: emotion_engine.story_emotion_changed(emotion),
+            )
+            visit = VisitStarter()
             story_requested = threading.Event()
+            play_requested = threading.Event()
+
+            def current_activity() -> StoryMode | None:
+                return next((item for item in (story_mode, copy_game) if item.active), None)
+
 
             def handle_voice_intent(intent) -> None:
                 emotion_engine.voice_intent_received(intent.name)
                 if intent.name == "STORY_REQUEST":
                     story_requested.set()
+                elif intent.name == "PLAY_REQUEST":
+                    play_requested.set()
 
             copy_watcher = CopyGestureWatcher()
             copy_watching = False
+            child_seen_at = 0.0
+            presence_checked_at = 0.0
             buttons = {}
             said_goodbye = False
             was_quiet = False
@@ -159,7 +192,10 @@ def main() -> int:
                 """Silence and still MIMIC at once, whatever it was doing."""
                 nonlocal recording_arm_gesture
                 story_requested.clear()
+                play_requested.clear()
+                visit.skip(time.monotonic())
                 story_mode.stop()
+                copy_game.stop()
                 voice_controller.cancel_speech()
                 replay.clear()
                 hand_replay.clear()
@@ -176,8 +212,11 @@ def main() -> int:
             def press_button(x: int, y: int) -> None:
                 if parent_screen.is_open:
                     parent_screen.handle_click(x, y)
-                elif story_mode.active:
-                    story_mode.handle_click(x, y)
+                elif (activity := current_activity()) is not None:
+                    if point_in_rect(x, y, activity.stop_button):
+                        stop_everything()
+                elif point_in_rect(x, y, buttons.get("play")):
+                    play_requested.set()
                 elif point_in_rect(x, y, buttons.get("story")):
                     story_requested.set()
                 elif point_in_rect(x, y, buttons.get("stop")):
@@ -190,6 +229,8 @@ def main() -> int:
                 pressed = chr(key & 0xFF).lower() if key != -1 else ""
                 if pressed in ("s", " ") and "story" in buttons:
                     story_requested.set()
+                elif pressed == "g" and "play" in buttons:
+                    play_requested.set()
                 elif pressed == "b":
                     stop_everything()
                 elif pressed == "p":
@@ -215,7 +256,7 @@ def main() -> int:
             recording_arm_gesture = None
             save_status = "Recording: None"
             save_status_until = 0.0
-            print("Integrated wave + thumbs-up + clap detection started. Press the STORY button or SPACE, or say 'tell me a story'; Q or ESC closes.")
+            print("Integrated wave + thumbs-up + clap detection started. Press PLAY (G) or STORY (SPACE), or say 'let's play' or 'tell me a story'; Q or ESC closes.")
 
             while True:
                 now = time.monotonic()
@@ -227,7 +268,8 @@ def main() -> int:
                     registered_faces = load_registered_face_records()
                     replay_identity = None
 
-                time_over = play_timer.is_over and not story_mode.active
+                activity = current_activity()
+                time_over = play_timer.is_over and activity is None
                 quiet = parent_screen.is_open or time_over
                 if quiet:
                     voice_controller.pause_listening()
@@ -236,7 +278,9 @@ def main() -> int:
                 was_quiet = quiet
 
                 # The camera is released, not just ignored, when MIMIC may not look.
-                camera_wanted = settings.camera_enabled and not quiet
+                camera_wanted = settings.camera_enabled and (
+                    not quiet or parent_screen.wants_camera
+                )
                 if camera is not None and not camera_wanted:
                     camera.release()
                     camera = None
@@ -248,7 +292,13 @@ def main() -> int:
 
                 if parent_screen.is_open:
                     play_timer.tick(False)
+                    visit.hold(now)
                     buttons = {}
+                    if parent_screen.wants_camera and camera is not None:
+                        success, frame = camera.read()
+                        if not success:
+                            raise RuntimeError("Could not read a frame from the webcam.")
+                        parent_screen.show_camera(frame, detect_faces(frame, face_detector))
                     cv2.imshow(WINDOW_NAME, parent_screen.render())
                     key = cv2.waitKeyEx(20)
                     if key != -1:
@@ -258,6 +308,7 @@ def main() -> int:
                 if time_over:
                     play_timer.tick(False)
                     story_requested.clear()
+                    play_requested.clear()
                     if not said_goodbye:
                         said_goodbye = True
                         voice_controller.speak_response(RESPONSES["GOODBYE"])
@@ -278,15 +329,34 @@ def main() -> int:
                     frame = np.full((480, 640, 3), (43, 29, 53), np.uint8)
                 analysis_frame = frame.copy()
 
-                if story_requested.is_set() and not story_mode.active:
-                    story_requested.clear()
+                if activity is None and play_requested.is_set() and camera is None:
+                    # The game needs the camera; a story does not.
+                    play_requested.clear()
+                    voice_controller.speak_response(CAMERA_OFF_PLAY)
+                    story_requested.set()
+                if activity is None and (story_requested.is_set() or play_requested.is_set()):
                     replay.clear()
                     hand_replay.clear()
-                    story_mode.start(voice_controller)
+                    if story_requested.is_set():
+                        story_mode.start(voice_controller)
+                    else:
+                        copy_game.start(voice_controller)
+                    story_requested.clear()
+                    play_requested.clear()
+                    child_seen_at = now
+                    activity = current_activity()
 
-                if story_mode.active:
+                if activity is not None:
                     play_timer.tick(True)
-                    if story_mode.awaiting_gesture is not None and camera is not None:
+                    visit.hold(now)
+                    if activity is copy_game and now - presence_checked_at >= PRESENCE_CHECK_SECONDS:
+                        presence_checked_at = now
+                        if camera is not None and len(detect_faces(analysis_frame, face_detector)):
+                            child_seen_at = now
+                        elif now - child_seen_at >= CHILD_LEFT_SECONDS:
+                            copy_game.stop()
+                            continue
+                    if activity.awaiting_gesture is not None and camera is not None:
                         if not copy_watching:
                             copy_watcher.reset()
                             copy_watching = True
@@ -301,7 +371,7 @@ def main() -> int:
                         hand_result = hand_landmarker.detect_for_video(
                             image, last_pose_timestamp
                         )
-                        story_mode.child_gesture(copy_watcher.update(
+                        activity.child_gesture(copy_watcher.update(
                             pose.pose_landmarks[0] if pose.pose_landmarks else None,
                             hands_from_result(hand_result),
                             now,
@@ -319,12 +389,13 @@ def main() -> int:
                         speaking_phase=now * 3.5,
                     )
                     draw_camera_sign(frame, camera is not None)
-                    cv2.imshow(WINDOW_NAME, story_mode.render(frame, character_frame))
+                    cv2.imshow(WINDOW_NAME, activity.render(frame, character_frame))
                     key = cv2.waitKeyEx(1)
                     if key != -1:
                         if key & 0xFF in (ord("q"), ord("Q")):
                             return 0
-                        story_mode.handle_key(key)
+                        if key & 0xFF in (ord("b"), ord("B"), ord(" "), 27):
+                            stop_everything()
                     continue
 
                 if camera is None:
@@ -333,7 +404,7 @@ def main() -> int:
                         "My eyes are closed", "The camera is off. Stories still work.", now
                     )
                     draw_camera_sign(view, False)
-                    buttons = draw_home_buttons(view, 640)
+                    buttons = draw_home_buttons(view, 640, ("story", "stop", "parent"))
                     cv2.imshow(WINDOW_NAME, view)
                     if press_key(cv2.waitKeyEx(20)):
                         return 0
@@ -413,6 +484,13 @@ def main() -> int:
                     replay_identity = None
 
                 owner_id = sole_match[0] if sole_match else None
+                if visit.update(owner_id, now):
+                    # MIMIC starts the play by itself: once per visit, by name.
+                    replay.clear()
+                    hand_replay.clear()
+                    child_seen_at = now
+                    copy_game.start(voice_controller, name=sole_match[1])
+                    continue
                 emotion_engine.set_user_present(sole_match is not None, now)
                 if recorder.set_owner(owner_id):
                     if recording_arm_gesture is not None:
@@ -668,6 +746,8 @@ def main() -> int:
     finally:
         if "story_mode" in locals():
             story_mode.close()
+        if "copy_game" in locals():
+            copy_game.close()
         if "play_timer" in locals():
             play_timer.save()
         if voice_controller is not None:

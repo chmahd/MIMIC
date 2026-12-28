@@ -29,10 +29,15 @@ def initialize_database() -> Path:
                 name TEXT NOT NULL,
                 encoding BLOB,
                 image_path TEXT,
-                created_at TEXT NOT NULL
+                created_at TEXT NOT NULL,
+                age INTEGER
             )
             """
         )
+        # Databases made before ages were stored gain the column here.
+        columns = {row["name"] for row in connection.execute("PRAGMA table_info(faces)")}
+        if "age" not in columns:
+            connection.execute("ALTER TABLE faces ADD COLUMN age INTEGER")
         connection.execute(
             """
             CREATE TABLE IF NOT EXISTS gestures (
@@ -61,15 +66,16 @@ def _created_at() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def add_face(name: str, encoding=None, image_path: str | None = None) -> int:
+def add_face(name: str, encoding=None, image_path: str | None = None,
+             age: int | None = None) -> int:
     """Insert a face row and return its database id."""
     with get_connection() as connection:
         cursor = connection.execute(
             """
-            INSERT INTO faces (name, encoding, image_path, created_at)
-            VALUES (?, ?, ?, ?)
+            INSERT INTO faces (name, encoding, image_path, created_at, age)
+            VALUES (?, ?, ?, ?, ?)
             """,
-            (name, encoding, image_path, _created_at()),
+            (name, encoding, image_path, _created_at(), age),
         )
         return int(cursor.lastrowid)
 
@@ -79,7 +85,7 @@ def get_all_faces() -> list[sqlite3.Row]:
     with get_connection() as connection:
         cursor = connection.execute(
             """
-            SELECT id, name, encoding, image_path, created_at
+            SELECT id, name, encoding, image_path, created_at, age
             FROM faces
             ORDER BY id DESC
             """
@@ -92,7 +98,7 @@ def get_face_by_name(name: str):
     with get_connection() as connection:
         cursor = connection.execute(
             """
-            SELECT id, name, encoding, image_path, created_at
+            SELECT id, name, encoding, image_path, created_at, age
             FROM faces
             WHERE name = ? COLLATE NOCASE
             ORDER BY id DESC
@@ -103,7 +109,8 @@ def get_face_by_name(name: str):
         return cursor.fetchone()
 
 
-def replace_face(name: str, encoding, image_path: str | None = None) -> int:
+def replace_face(name: str, encoding, image_path: str | None = None,
+                 age: int | None = None) -> int:
     """Replace the most recent existing row for a name."""
     with get_connection() as connection:
         existing = connection.execute(
@@ -117,10 +124,10 @@ def replace_face(name: str, encoding, image_path: str | None = None) -> int:
         connection.execute(
             """
             UPDATE faces
-            SET name = ?, encoding = ?, image_path = ?, created_at = ?
+            SET name = ?, encoding = ?, image_path = ?, created_at = ?, age = ?
             WHERE id = ?
             """,
-            (name, encoding, image_path, _created_at(), face_id),
+            (name, encoding, image_path, _created_at(), age, face_id),
         )
         return face_id
 

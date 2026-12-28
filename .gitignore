@@ -220,3 +220,6 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Accuracy trials stay on the tester's computer; share the report instead
+evaluation/results.csv

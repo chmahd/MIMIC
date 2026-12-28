@@ -361,7 +361,6 @@ class VoiceResponsePipelineTests(unittest.TestCase):
             "wake up",
             "what's your name",
             "i love you",
-            "let's play",
             "bye bye",
         )
         try:
