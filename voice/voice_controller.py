@@ -47,7 +47,6 @@ RESPONSES: Dict[str, str] = {
     "WAKE_UP": "I'm awake! What are we doing?",
     "ASK_NAME": "I am MIMIC! I am your friendly toy!",
     "LOVE": "Aww! That makes me so happy!",
-    "PLAY_REQUEST": "Yay! Let's play! Can you clap?",
     "GOODBYE": "Bye bye! See you soon!",
 }
 
@@ -56,6 +55,8 @@ RESPONSES: Dict[str, str] = {
 STORY_OFFER = "Hmm! Do you want a story?"
 FALLBACK_RESPONSES = (STORY_OFFER, "I am still learning! Can you wave to me?")
 OFFER_DECLINED = "Okay! Maybe later."
+# The copy game needs the camera, so a story is told instead.
+CAMERA_OFF_PLAY = "My eyes are closed. Let's have a story!"
 # A television or adults talking must not keep MIMIC chattering: it stays quiet
 # after this many misses in a row until it hears something it knows.
 MAX_CONSECUTIVE_FALLBACKS = 2

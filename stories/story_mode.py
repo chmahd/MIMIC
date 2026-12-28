@@ -67,6 +67,8 @@ COPY_PROMPTS = {
     "thumbs_up": "Can you show thumbs up too?",
 }
 COPY_WAIT_SECONDS = 8.0
+# MIMIC shows the gesture again this often while it waits.
+GESTURE_REPEAT_SECONDS = 2.5
 COPY_PRAISE = "Great job!"
 # Used when no copy was seen. It must never sound like the child failed.
 COPY_CONTINUE = "That was fun! Let's go on."
@@ -92,16 +94,17 @@ def draw_button(frame: np.ndarray, rect: Rect, label: str, color) -> None:
 
 
 def draw_home_buttons(frame: np.ndarray, bottom: int | None = None,
-                      names=("story", "stop", "parent")) -> dict[str, Rect]:
+                      names=("play", "story", "stop", "parent")) -> dict[str, Rect]:
     """Draw the chosen large buttons in one row and return their click areas."""
     if bottom is None:
         # compose_display gives the camera at least the top 61% of the window.
         bottom = int(frame.shape[0] * 0.61)
     width = frame.shape[1]
     places = {
-        "story": ((16, bottom - 70, 196, bottom), "STORY", (190, 120, 40)),
-        "stop": ((212, bottom - 70, 392, bottom), "STOP", (50, 50, 200)),
-        "parent": ((width - 176, bottom - 56, width - 16, bottom), "PARENT", (110, 90, 80)),
+        "play": ((12, bottom - 70, 152, bottom), "PLAY", (79, 125, 46)),
+        "story": ((164, bottom - 70, 304, bottom), "STORY", (190, 120, 40)),
+        "stop": ((316, bottom - 70, 456, bottom), "STOP", (50, 50, 200)),
+        "parent": ((width - 164, bottom - 56, width - 12, bottom), "PARENT", (110, 90, 80)),
     }
     for name in names:
         draw_button(frame, *places[name])
@@ -195,28 +198,7 @@ class StoryMode:
 
     def _run_story(self) -> None:
         try:
-            self._on_emotion_cue("excited", -1)
-            if not self._speak(STORY_INTRODUCTION):
-                return
-            for index, section in enumerate(self.story["sections"]):
-                if self._stop.is_set():
-                    return
-                with self._lock:
-                    self.section_index = index
-                    self.current_gesture = section.get("gesture")
-                self._on_emotion_cue(section.get("emotion", "happy"), index)
-                if self.current_gesture:
-                    self._on_gesture_cue(self.current_gesture, index)
-                if not self._speak(section["text"]):
-                    return
-                # Without a camera MIMIC could not notice a copy, so it does not ask.
-                if section.get("copy") and self._can_see():
-                    if not self._invite_copy(section["copy"], index):
-                        return
-                if section.get("pause") and self._stop.wait(section["pause"]):
-                    return
-            self._on_emotion_cue("happy", len(self.story["sections"]))
-            self._speak(STORY_ENDING)
+            self._narrate()
         finally:
             with self._lock:
                 self.active = False
@@ -225,6 +207,30 @@ class StoryMode:
                 self._line = None
             if self._narrator is not None:
                 self._narrator.resume_listening()
+
+    def _narrate(self) -> None:
+        self._on_emotion_cue("excited", -1)
+        if not self._speak(STORY_INTRODUCTION):
+            return
+        for index, section in enumerate(self.story["sections"]):
+            if self._stop.is_set():
+                return
+            with self._lock:
+                self.section_index = index
+                self.current_gesture = section.get("gesture")
+            self._on_emotion_cue(section.get("emotion", "happy"), index)
+            if self.current_gesture:
+                self._on_gesture_cue(self.current_gesture, index)
+            if not self._speak(section["text"]):
+                return
+            # Without a camera MIMIC could not notice a copy, so it does not ask.
+            if section.get("copy") and self._can_see():
+                if not self._invite_copy(section["copy"], index):
+                    return
+            if section.get("pause") and self._stop.wait(section["pause"]):
+                return
+        self._on_emotion_cue("happy", len(self.story["sections"]))
+        self._speak(STORY_ENDING)
 
     def child_gesture(self, gesture_name: str | None) -> bool:
         """Report a gesture seen by the camera; True when it is the awaited one."""
@@ -235,26 +241,43 @@ class StoryMode:
 
     def _invite_copy(self, gesture: str, index: int) -> bool:
         """Ask the child to copy, wait a moment, then respond kindly either way."""
-        self._copy_done.clear()
-        with self._lock:
-            self._line = COPY_PROMPTS[gesture]
-            self.awaiting_gesture = gesture
-        self._on_gesture_cue(gesture, index)
-        if not self._speak(COPY_PROMPTS[gesture]):
-            return False
-        copied = self._copy_done.wait(timeout=self._copy_wait)
-        with self._lock:
-            self.awaiting_gesture = None
+        copied = self._ask_to_copy(gesture, COPY_PROMPTS[gesture], index)
         if self._stop.is_set():
             return False
-        reply = COPY_PRAISE if copied else COPY_CONTINUE
-        with self._lock:
-            self._line = reply
         self._on_emotion_cue("excited" if copied else "happy", index)
-        finished = self._speak(reply)
+        finished = self._say(COPY_PRAISE if copied else COPY_CONTINUE)
         with self._lock:
             self._line = None
         return finished
+
+    def _ask_to_copy(self, gesture: str, prompt: str, index: int) -> bool:
+        """Say the prompt, keep showing the gesture, and report whether it was copied."""
+        self._copy_done.clear()
+        if self._stop.is_set():
+            return False
+        with self._lock:
+            self.awaiting_gesture = gesture
+        self._on_gesture_cue(gesture, index)
+        copied = False
+        if self._say(prompt):
+            remaining = self._copy_wait
+            while remaining > 0:
+                step = min(remaining, GESTURE_REPEAT_SECONDS)
+                copied = self._copy_done.wait(timeout=step)
+                remaining -= step
+                if copied:
+                    break
+                if remaining > 0:
+                    self._on_gesture_cue(gesture, index)
+        with self._lock:
+            self.awaiting_gesture = None
+        return copied and not self._stop.is_set()
+
+    def _say(self, text: str) -> bool:
+        """Speak a line that is not a story section, and show it as the subtitle."""
+        with self._lock:
+            self._line = text
+        return self._speak(text)
 
     def _speak(self, text: str) -> bool:
         if self._stop.is_set():

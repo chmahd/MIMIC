@@ -216,12 +216,52 @@ class CharacterRenderer:
             left_hand = (cx - int(122 * scale), shoulder_y + int(70 * scale) - int(132 * scale * lift))
             right_hand = (cx + int(122 * scale), shoulder_y + int(70 * scale) - int(132 * scale * lift))
 
+        elif reaction and reaction.kind == ReactionKind.SHOW_CLAP:
+            # Both hands meet in front of the body and part again, four times.
+            apart = abs(math.cos(progress * math.pi * 4))
+            hand_y = shoulder_y + int(38 * scale)
+            left_elbow = (cx - int(98 * scale), shoulder_y + int(64 * scale))
+            right_elbow = (cx + int(98 * scale), shoulder_y + int(64 * scale))
+            left_hand = (cx - int((13 + 62 * apart) * scale), hand_y)
+            right_hand = (cx + int((13 + 62 * apart) * scale), hand_y)
+        elif reaction and reaction.kind == ReactionKind.SHOW_THUMBS_UP:
+            lift = self._smoothstep(min(progress, 1.0 - progress) / 0.18)
+            right_elbow = (cx + int(112 * scale), shoulder_y + int(62 * scale))
+            right_hand = (cx + int(126 * scale),
+                          shoulder_y + int(84 * scale) - int(80 * scale * lift))
+
         thickness = max(5, int(15 * scale))
         for shoulder, elbow, hand in ((left_shoulder, left_elbow, left_hand),
                                       (right_shoulder, right_elbow, right_hand)):
             cv2.line(canvas, shoulder, elbow, self.BODY, thickness, cv2.LINE_AA)
             cv2.line(canvas, elbow, hand, self.BODY, thickness, cv2.LINE_AA)
             cv2.circle(canvas, hand, max(6, int(12 * scale)), self.FACE, -1, cv2.LINE_AA)
+        if reaction and reaction.kind == ReactionKind.SHOW_THUMBS_UP:
+            self._draw_thumbs_up(canvas, right_hand, scale)
+        elif reaction and reaction.kind == ReactionKind.SHOW_CLAP:
+            for hand in (left_hand, right_hand):
+                cv2.ellipse(canvas, hand, (int(13 * scale), int(24 * scale)), 0, 0, 360,
+                            self.OUTLINE, -1, cv2.LINE_AA)
+                cv2.ellipse(canvas, hand, (int(10 * scale), int(21 * scale)), 0, 0, 360,
+                            self.FACE, -1, cv2.LINE_AA)
+
+    def _draw_thumbs_up(self, canvas, hand: Point, scale: float) -> None:
+        """Draw a large fist with its thumb pointing up."""
+        x, y = hand
+        thumb_top = (x - int(7 * scale), y - int(44 * scale))
+        for color, extra in ((self.OUTLINE, 3), (self.FACE, 0)):
+            grow = int(extra * scale)
+            cv2.line(canvas, (x - int(7 * scale), y - int(8 * scale)), thumb_top, color,
+                     max(6, int(17 * scale) + 2 * grow), cv2.LINE_AA)
+            _rounded_rectangle(
+                canvas, (x - int(21 * scale) - grow, y - int(15 * scale) - grow),
+                (x + int(23 * scale) + grow, y + int(24 * scale) + grow),
+                max(3, int(10 * scale)), color,
+            )
+        for row in (-3, 6, 15):
+            cv2.line(canvas, (x + int(4 * scale), y + int(row * scale)),
+                     (x + int(20 * scale), y + int(row * scale)), self.OUTLINE,
+                     max(1, int(2 * scale)), cv2.LINE_AA)
 
     def _draw_expression(self, canvas, emotion: EmotionState, center: Point,
                          scale: float, speaking: bool = False,

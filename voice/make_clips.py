@@ -41,6 +41,8 @@ MOODS = {
 # The written word is right on screen but the voice would read it wrongly.
 # Repeated words and lists are said one by one, so a small child can follow them.
 RESPELLINGS = {
+    "Basil": "Baasil",
+    "Wisam": "Wissaam",
     "Aww": "Aw",
     "Hop, hop, hop!": "Hop! Hop! Hop!",
     "Beep, beep!": "Beep! Beep!",
@@ -114,13 +116,15 @@ def main() -> None:
     parser.add_argument("--voice", default=DEFAULT_VOICE)
     parser.add_argument("--output", type=Path, default=CLIPS_DIRECTORY)
     parser.add_argument("--replace", action="store_true")
+    parser.add_argument("--say", action="append", default=[],
+                        help="also make this extra line, such as a greeting by name")
     options = parser.parse_args()
 
     from kokoro_onnx import Kokoro
     engine = Kokoro(options.model, options.voices)
     moods = {s["text"]: s["emotion"] for story in STORIES for s in story["sections"]}
     options.output.mkdir(parents=True, exist_ok=True)
-    for _, text in all_lines():
+    for text in [line for _, line in all_lines()] + options.say:
         path = options.output / clip_name(text)
         if path.exists() and not options.replace:
             print(f"kept  {path.name}")

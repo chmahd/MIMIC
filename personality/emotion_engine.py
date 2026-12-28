@@ -8,6 +8,7 @@ from .emotion_state import EmotionState
 from .reactions import (
     SLEEPING_CLAP_REACTION,
     Reaction,
+    demonstration_for_gesture,
     reaction_for_gesture,
     reaction_for_voice_intent,
 )
@@ -73,6 +74,11 @@ class EmotionEngine:
             return "Oh! You called me?"
         return None
 
+    def show_gesture(self, gesture_name: str, now: Optional[float] = None) -> None:
+        """Demonstrate a gesture so a child can copy it."""
+        self._react(demonstration_for_gesture(gesture_name),
+                    time.monotonic() if now is None else now)
+
     def voice_intent_received(self, intent_name: str,
                               now: Optional[float] = None) -> None:
         self.emit(PersonalityEvent.VOICE_INTENT, intent_name, now)
@@ -119,15 +125,12 @@ class EmotionEngine:
             reaction = SLEEPING_CLAP_REACTION
         else:
             reaction = reaction_for_gesture(normalized)
-        if reaction is None:
-            return
-        self.state = reaction.emotion
-        self.active_reaction = reaction
-        self.reaction_started_at = now
-        self.last_interaction_at = now
+        self._react(reaction, now)
 
     def _on_voice_intent(self, _event, intent_name: Optional[str], now: float) -> None:
-        reaction = reaction_for_voice_intent(intent_name or "")
+        self._react(reaction_for_voice_intent(intent_name or ""), now)
+
+    def _react(self, reaction: Optional[Reaction], now: float) -> None:
         if reaction is None:
             return
         self.state = reaction.emotion

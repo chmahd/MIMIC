@@ -46,10 +46,14 @@ class ReplyTests(unittest.TestCase):
     def test_new_phrases_get_answers(self):
         for text, intent in (
             ("What's your name?", "ASK_NAME"), ("I love you", "LOVE"),
-            ("let's play", "PLAY_REQUEST"), ("bye bye", "GOODBYE"),
+            ("bye bye", "GOODBYE"),
         ):
             self.assertTrue(self.say(text), text)
             self.assertEqual(self.intents[-1], intent)
+
+    def test_lets_play_starts_the_game_instead_of_a_reply(self):
+        self.assertEqual(self.say("let's play"), "")
+        self.assertEqual(self.intents, ["PLAY_REQUEST"])
 
     def test_yes_after_offer_starts_story(self):
         self.assertEqual(self.say("the blue elephant sneezed"), STORY_OFFER)

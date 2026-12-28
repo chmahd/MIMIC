@@ -6,6 +6,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import numpy as np
+
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 if str(REPOSITORY_ROOT) not in sys.path:
     sys.path.insert(0, str(REPOSITORY_ROOT))
@@ -163,6 +165,68 @@ class ParentSafetyTests(unittest.TestCase):
         self.screen._next_list_page()
         self.press(0)
         self.assertEqual(self.screen.render().shape, (660, 640, 3))
+
+    def enter_child(self, name, age_button):
+        self.settings.set_pin("1234")
+        self.screen._encode_face = lambda frame, face: b"numbers"
+        self.screen.open()
+        self.type_pin("1234")
+        self.screen._start_child()
+        for letter in name:
+            self.screen.handle_key(ord(letter))
+        self.screen.handle_key(13)
+        self.press(age_button)
+        self.assertTrue(self.screen.wants_camera)
+
+    def test_parent_adds_a_child_with_exactly_one_face(self):
+        frame = np.zeros((480, 640, 3), np.uint8)
+        face = np.array([100, 100, 80, 80] + [0] * 11, np.float32)
+        self.enter_child("hira", 1)
+        self.press(0)  # Nothing to save before the camera is ready.
+        for faces in ([], [face, face]):
+            self.screen.show_camera(frame, faces)
+            self.press(0)
+            self.assertEqual(db.get_all_faces(), [])
+            self.assertTrue(self.screen._message)
+        self.screen.show_camera(frame, [face])
+        self.press(0)
+        (child,) = db.get_all_faces()
+        self.assertEqual((child["name"], child["age"], child["image_path"]), ("Hira", 3, None))
+        self.assertTrue(self.screen.faces_changed)
+        self.assertFalse(self.screen.wants_camera)
+
+    def test_same_name_is_replaced_only_when_asked(self):
+        old = db.add_face("Hira", b"old", age=2)
+        self.settings.set_pin("1234")
+        self.screen.open()
+        self.type_pin("1234")
+        self.screen._start_child()
+        self.screen._typed = "hira"
+        self.screen._name_done()
+        self.assertEqual(self.screen.page, "child_replace")
+        self.press(2)  # Cancel.
+        self.assertEqual(db.get_all_faces()[0]["encoding"], b"old")
+        self.assertEqual(db.get_all_faces()[0]["id"], old)
+
+    def test_adding_a_child_needs_the_camera_switched_on(self):
+        self.settings.set_camera_enabled(False)
+        self.settings.set_pin("1234")
+        self.screen.open()
+        self.type_pin("1234")
+        self.screen._start_child()
+        self.assertEqual(self.screen.page, "home")
+        self.assertFalse(self.screen.wants_camera)
+
+    def test_older_database_gains_the_age_column(self):
+        with db.get_connection() as connection:
+            connection.execute("DROP TABLE gestures")
+            connection.execute("DROP TABLE faces")
+            connection.execute(
+                "CREATE TABLE faces (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,"
+                " encoding BLOB, image_path TEXT, created_at TEXT NOT NULL)")
+            connection.execute("INSERT INTO faces (name, created_at) VALUES ('Ali', 'x')")
+        db.initialize_database()
+        self.assertEqual([(r["name"], r["age"]) for r in db.get_all_faces()], [("Ali", None)])
 
     def test_story_does_not_ask_for_a_copy_when_camera_is_off(self):
         spoken = []
